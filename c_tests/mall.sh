@@ -1,5 +1,6 @@
 #!/bin/bash
-#set -x
+set -e
+cd "$(dirname "$0")"
 
 if [ "$1" == "" ]; then
     optflags="2"
@@ -21,16 +22,16 @@ for arg in hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao \
            na termiosf wumpus taux
 do
     echo $arg
-    m.sh $arg $optflags $gccver
+    ./m.sh $arg $optflags $gccver
 done
 
 echo build m68
-mm68.sh $optflags $gccver
+./mm68.sh $optflags $gccver
 
 for arg in tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh
 do
     echo $arg
-    ma.sh $arg $optflags $gccver
+    ./ma.sh $arg $optflags $gccver
 done
 
 

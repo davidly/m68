@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <vector>
+#include <string>
 
 #include <djl_os.hxx>
 
@@ -586,13 +587,13 @@ int main( int argc, char * argv[] )
         if ( trace_status )
         {
             printf( "  type: %x / %s\n", head.type, head.show_type() );
-            printf( "  offset in image: %#lx\n", head.offset_in_image );
-            printf( "  virtual address: %#lx\n", head.virtual_address );
-            printf( "  physical address: %#lx\n", head.physical_address );
-            printf( "  file size: %#lx\n", head.file_size );
-            printf( "  memory size: %#lx\n", head.memory_size );
-            printf( "  flags: %#lx / %s\n", head.flags, head.show_flags() );
-            printf( "  alignment: %#lx\n", head.alignment );
+            printf( "  offset in image: %#lx\n", (unsigned long) head.offset_in_image );
+            printf( "  virtual address: %#lx\n", (unsigned long) head.virtual_address );
+            printf( "  physical address: %#lx\n", (unsigned long) head.physical_address );
+            printf( "  file size: %#lx\n", (unsigned long) head.file_size );
+            printf( "  memory size: %#lx\n", (unsigned long) head.memory_size );
+            printf( "  flags: %#lx / %s\n", (unsigned long) head.flags, head.show_flags() );
+            printf( "  alignment: %#lx\n", (unsigned long) head.alignment );
         }
 
         if ( 2 == head.type )
@@ -639,24 +640,13 @@ int main( int argc, char * argv[] )
             usage( "can't read section header" );
 
         head.swap_endianness();
-        if ( 3 == head.type )
+        if ( 3 == head.type && sh == ehead.section_with_section_names )
         {
-            if ( sh == ehead.section_with_section_names )
-            {
-                section_names_string_table.resize( head.size );
-                fseek( fp, (long) head.offset, SEEK_SET );
-                read = fread( section_names_string_table.data(), head.size, 1, fp );
-                if ( 1 != read )
-                    usage( "can't read string table" );
-            }
-            else
-            {
-                string_table.resize( head.size );
-                fseek( fp, (long) head.offset, SEEK_SET );
-                read = fread( string_table.data(), head.size, 1, fp );
-                if ( 1 != read )
-                    usage( "can't read string table" );
-            }
+            section_names_string_table.resize( head.size );
+            fseek( fp, (long) head.offset, SEEK_SET );
+            read = fread( section_names_string_table.data(), head.size, 1, fp );
+            if ( 1 != read )
+                usage( "can't read string table" );
         }
     }
 
@@ -695,22 +685,43 @@ int main( int argc, char * argv[] )
 
         if ( 2 == head.type )
         {
+            if ( head.entry_size != sizeof( ElfSymbol32 ) || head.size % sizeof( ElfSymbol32 ) )
+                usage( "invalid symbol table size or entry size" );
+            if ( head.link >= ehead.section_header_table_entries )
+                usage( "invalid symbol string table index" );
+
+            ElfSectionHeader32 strings = {0};
+            size_t string_header_offset = ehead.section_header_table + (size_t) head.link * ehead.section_header_table_size;
+            if ( fseek( fp, (long) string_header_offset, SEEK_SET ) ||
+                 sizeof( strings ) != fread( &strings, 1, sizeof( strings ), fp ) )
+                usage( "can't read symbol string table header" );
+            strings.swap_endianness();
+            if ( 3 != strings.type )
+                usage( "symbol table link does not reference a string table" );
+            string_table.resize( strings.size );
+            if ( fseek( fp, (long) strings.offset, SEEK_SET ) ||
+                 strings.size != fread( string_table.data(), 1, strings.size, fp ) )
+                usage( "can't read symbol string table" );
+
             symbols32.resize( head.size / sizeof( ElfSymbol32 ) );
-            fseek( fp, (long) head.offset, SEEK_SET );
-            read = fread( symbols32.data(), 1, head.size, fp );
-            if ( 0 == read )
+            if ( fseek( fp, (long) head.offset, SEEK_SET ) ||
+                 head.size != fread( symbols32.data(), 1, head.size, fp ) )
                 usage( "can't read symbol table" );
         }
     }
 
     if ( trace_status )
-        printf( "the_EH_FRAME_BEGIN: %lx\n", the_EH_FRAME_BEGIN );
+        printf( "the_EH_FRAME_BEGIN: %lx\n", (unsigned long) the_EH_FRAME_BEGIN );
 
     // void out the entries that don't have symbol names or have mangled names that start with $
 
     for ( size_t se = 0; se < symbols32.size(); se++ )
     {
         symbols32[se].swap_endianness();
+        uint32_t name = symbols32[se].name;
+        if ( name >= string_table.size() ||
+             !memchr( string_table.data() + name, 0, string_table.size() - name ) )
+            usage( "invalid symbol name in string table" );
         if ( ( 0 == symbols32[se].name ) || ( '$' == string_table[ symbols32[se].name ] ) || ( 0 == symbols32[se].info ) )
             symbols32[se].value = 0;
     }
@@ -766,6 +777,7 @@ int main( int argc, char * argv[] )
     memory.resize( memory_size );
     memset( memory.data(), 0, memory_size );
     uint32_t start_bss = 0;
+    bool have_data_segment = false;
 
     for ( uint16_t ph = 0; ph < ehead.program_header_table_entries; ph++ )
     {
@@ -779,30 +791,52 @@ int main( int argc, char * argv[] )
 
         // head.type 1 == load. Other entries will overlap and even have physical addresses, but they are redundant
 
-        if ( 0 != head.file_size && 1 == head.type )
+        // Empty load segments, and zero-file-size ones that aren't read/write BSS, carry nothing to convert.
+        if ( 1 == head.type && 0 != head.memory_size && ( 0 != head.file_size || 6 == head.flags ) )
         {
-            fseek( fp, (long) head.offset_in_image, SEEK_SET );
-            read = fread( memory.data() + head.physical_address - g_base_address, 1, head.file_size, fp );
-            if ( 0 == read )
-                usage( "can't read image into ram" );
+            if ( head.file_size )
+            {
+                if ( head.physical_address < g_base_address )
+                    usage( "load segment is below the allocated image" );
+                size_t offset = (size_t) head.physical_address - g_base_address;
+                if ( offset > memory.size() || head.file_size > memory.size() - offset )
+                    usage( "load segment exceeds the allocated image" );
+                if ( fseek( fp, (long) head.offset_in_image, SEEK_SET ) ||
+                     head.file_size != fread( memory.data() + offset, 1, head.file_size, fp ) )
+                    usage( "can't read complete image segment into ram" );
+            }
 
             if ( 5 == head.flags ) // text
             {
                 elf_start_text = head.physical_address - g_base_address;
                 elf_cb_text = head.file_size;
                 if ( trace_status )
-                    printf( "  elf start text %lx, elf cb text %lx\n", elf_start_text, elf_cb_text );
+                    printf( "  elf start text %lx, elf cb text %lx\n", (unsigned long) elf_start_text, (unsigned long) elf_cb_text );
             }
-            else if ( 6 == head.flags ) // data + bss
+            else if ( 6 == head.flags ) // data + bss, or a BSS-only segment
             {
-                elf_start_data = head.physical_address - g_base_address;
-                elf_cb_data = head.file_size;
-                start_bss = head.physical_address + head.file_size;
-                past_bss = head.physical_address + head.memory_size;
+                if ( head.file_size )
+                {
+                    elf_start_data = head.physical_address - g_base_address;
+                    elf_cb_data = head.file_size;
+                    start_bss = head.physical_address + head.file_size;
+                    have_data_segment = true;
+                }
+                else if ( !have_data_segment && 0 == start_bss )
+                {
+                    // BSS with no initialized data: data starts (empty) where BSS does.
+                    elf_start_data = head.physical_address - g_base_address;
+                    start_bss = head.physical_address;
+                }
+
+                // A separate BSS-only segment extends the BSS that follows the data; it never replaces the data.
+                uint32_t segment_end = head.physical_address + head.memory_size;
+                if ( segment_end > past_bss )
+                    past_bss = segment_end;
 
                 if ( trace_status )
                 {
-                    printf( "  elf start data %lx, elf cb data %lx\n", elf_start_data, elf_cb_data );
+                    printf( "  elf start data %lx, elf cb data %lx\n", (unsigned long) elf_start_data, (unsigned long) elf_cb_data );
                     printf( "    start_bss: %x == %u\n", start_bss, start_bss );
                     printf( "    past_bss: %x == %u\n", past_bss, past_bss );
                 }
@@ -818,14 +852,29 @@ int main( int argc, char * argv[] )
 
     file.close();
 
-    char acout[ 255 ];
-    strcpy( acout, pinputfile );
-    _strupr( acout );
-    char * pdot = strchr( acout, '.' );
-    if ( !pdot )
-        pdot = acout + strlen( acout );
+    // Validate before creating the output file so a failure doesn't leave an empty .68K behind.
+    // This equals cb_text + cb_data - cbPreStart computed below.
+    size_t image_offset = (size_t) elf_base_address - g_base_address;
+    if ( elf_start_data < elf_start_text )
+        usage( "missing data/bss segment, or it precedes the text segment" );
+    uint64_t cb_image = (uint64_t) elf_start_data - elf_start_text + elf_cb_data;
+    if ( image_offset > memory.size() || cb_image > memory.size() - image_offset )
+        usage( "text and data exceed the allocated image" );
 
-    strcpy( pdot, ".68K" );
+    // Preserve the directory and uppercase only the CP/M filename.
+    string output_path( pinputfile );
+    size_t separator = output_path.find_last_of( "/\\" );
+    size_t basename = ( string::npos == separator ) ? 0 : separator + 1;
+    string app_name = output_path.substr( basename );
+    size_t dot = app_name.find_last_of( '.' );
+    if ( string::npos != dot )
+        app_name.resize( dot );
+    for ( size_t i = 0; i < app_name.size(); i++ )
+        app_name[i] = (char) toupper( (unsigned char) app_name[i] );
+    app_name += ".68K";
+    output_path.replace( basename, string::npos, app_name );
+    const char * acout = output_path.c_str();
+    const char * appName = app_name.c_str();
     FILE * fpout = fopen( acout, "wb" );
     if ( !fpout )
         usage( "can't open output file\n" );
@@ -840,10 +889,10 @@ int main( int argc, char * argv[] )
     // 2:                   move a0 to d0
     // 6:                   move pointer to the_EH_FRAME_BEGIN to d1
     // 6:                   jump to _start
-    // 1 + strlen( acout ): asciiz filename of 68K executable pointed to by d0
+    // 1 + strlen( appName ): asciiz filename of 68K executable pointed to by d0
     // 0 or 1:              align to 2 bytes per 68000 requirements
 
-    uint32_t cbPreStart = 4 + 2 + 6 + 6 + 1 + (uint32_t) strlen( acout );
+    uint32_t cbPreStart = 4 + 2 + 6 + 6 + 1 + (uint32_t) strlen( appName );
 
     bool alignPad = false;
     if ( cbPreStart & 1 ) // align to 2 bytes
@@ -874,7 +923,7 @@ int main( int argc, char * argv[] )
     uint16_t moveApp = swap_endian16( 0x41fa );
     fwrite( & moveApp, 2, 1, fpout );
 
-    uint16_t appNamePCOffset = swap_endian16( (uint16_t) cbPreStart - 1 - (uint16_t) strlen( acout ) - ( alignPad ? 1 : 0 ) - 2 );
+    uint16_t appNamePCOffset = swap_endian16( (uint16_t) cbPreStart - 1 - (uint16_t) strlen( appName ) - ( alignPad ? 1 : 0 ) - 2 );
     fwrite( & appNamePCOffset, 2, 1, fpout );
 
     // move.l a0, d0
@@ -900,7 +949,7 @@ int main( int argc, char * argv[] )
 
     // write argv[0] / the binary name
 
-    fwrite( acout, 1 + strlen( acout ), 1, fpout );
+    fwrite( appName, 1 + strlen( appName ), 1, fpout );
 
     if ( alignPad )
     {
@@ -909,9 +958,9 @@ int main( int argc, char * argv[] )
     }
 
     if ( trace_status )
-        printf( "writing data + text: %lx bytes\n", cb_text_and_data );
+        printf( "writing data + text: %lx bytes\n", (unsigned long) cb_text_and_data );
 
-    fwrite( memory.data() + elf_base_address, (size_t) cb_text_and_data, (size_t) 1, fpout );
+    fwrite( memory.data() + image_offset, (size_t) cb_text_and_data, (size_t) 1, fpout );
 
     if ( transfer_symbols && cpmSymbols.size() ) // write symbols (if any)
     {
@@ -925,7 +974,7 @@ int main( int argc, char * argv[] )
         }
 
         if ( trace_status )
-            printf( "writing symbols: %lx bytes\n", (long) ( cpmSymbols.size() * sizeof( SymbolEntryCPM ) ) );
+            printf( "writing symbols: %lx bytes\n", (unsigned long) ( cpmSymbols.size() * sizeof( SymbolEntryCPM ) ) );
 
         fwrite( cpmSymbols.data(), (size_t) cpmSymbols.size() * sizeof( SymbolEntryCPM ), 1, fpout );
     }
@@ -933,7 +982,7 @@ int main( int argc, char * argv[] )
     file_out.close();
 
     if ( trace_status )
-        printf( "elf file size: %d --->>> 68K file size: %d\n", portable_filelen( pinputfile ), portable_filelen( acout ) );
+        printf( "elf file size: %ld --->>> 68K file size: %ld\n", portable_filelen( pinputfile ), portable_filelen( acout ) );
 
     printf( "elfto68k successfully created %s\n", acout );
 
