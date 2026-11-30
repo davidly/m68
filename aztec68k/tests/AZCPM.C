@@ -56,6 +56,7 @@ struct FCBCPM68K
 
 static struct FCBCPM68K g_afcb[ 20 ];
 static uint32_t g_aoffsets[ 20 ];
+static bool g_aappend[ 20 ]; /* true if the file was opened with O_APPEND */
 
 long GetRandomIOOffset( pfcb ) struct FCBCPM68K * pfcb;
 {
@@ -72,6 +73,14 @@ void SetRandomIOOffset( pfcb, o ) struct FCBCPM68K * pfcb; uint32_t o;
 void set_filename( pfcb, p ) struct FCBCPM68K * pfcb; char * p;
 {
     char * dot;
+
+    /* only touch the first 16 bytes: rename() packs two of these headers into one 32-byte block. */
+    /* open/make/delete/rename require the drive (0 == default) and extent fields to be zero. */
+    pfcb->dr = 0;
+    pfcb->ex = 0;
+    pfcb->s1 = 0;
+    pfcb->s2 = 0;
+    pfcb->rc = 0;
     memset( pfcb->n, ' ', 8 );
     memset( pfcb->t, ' ', 3 );
     dot = strchr( p, '.' );
@@ -113,6 +122,9 @@ bool valid_cpm_filename( pc ) char * pc;
     char * pcInvalid, * pcdot;
     pcInvalid = "<>,;:=?[]%|()/\\ \t\n\r";
 
+    if ( 0 == pc[ 0 ] )
+        return false;
+
     if ( !strcmp( pc, "." ) )
         return false;
 
@@ -151,9 +163,9 @@ bool valid_cpm_filename( pc ) char * pc;
 int open( uname, flags, mode ) char * uname; int flags; int mode; /* mode permissions are ignored on CP/M */
 {
     int fd;
-    long result;
     struct FCBCPM68K * pfcb;
-    bool create;
+    struct FCBCPM68K del;
+    bool exists, make;
 
     if ( !valid_cpm_filename( uname ) )
     {
@@ -172,27 +184,59 @@ int open( uname, flags, mode ) char * uname; int flags; int mode; /* mode permis
     }
 
     pfcb = & g_afcb[ fd ];
+    memset( pfcb, 0, sizeof( struct FCBCPM68K ) );
     set_filename( pfcb, uname );
 
-    result = 0;
-    create = ( 0 != ( flags & ( O_CREAT | O_TRUNC ) ) );
+    /*
+       make never checks for an existing file: on real CP/M it adds a duplicate directory entry.
+       so always try to open first, and delete before making when truncating.
+    */
 
-    if ( create )
-        result = bdos_cpm( (long) 22, (long) pfcb ); /* make */
-    else
-        result = bdos_cpm( (long) 15, (long) pfcb ); /* open */
+    exists = ( 0xff != ( 0xff & bdos_cpm( (long) 15, (long) pfcb ) ) ); /* open */
+    make = false;
 
-    if ( 255 == result )
+    if ( exists )
     {
-        g_afcb[ fd ].n[ 0 ] = 0; /* mark this fd as free */
-        if ( create )
-            errno = EINVAL;
-        else
-            errno = ENOENT;
+        if ( ( flags & O_CREAT ) && ( flags & O_EXCL ) )
+        {
+            bdos_cpm( (long) 16, (long) pfcb ); /* close */
+            pfcb->n[ 0 ] = 0; /* mark this fd as free */
+            errno = EEXIST;
+            return -1;
+        }
+
+        if ( flags & O_TRUNC )
+        {
+            bdos_cpm( (long) 16, (long) pfcb ); /* close */
+            memset( & del, 0, sizeof( del ) );
+            set_filename( & del, uname );
+            bdos_cpm( (long) 19, (long) & del ); /* delete */
+            make = true;
+        }
+    }
+    else if ( flags & O_CREAT )
+        make = true;
+    else
+    {
+        pfcb->n[ 0 ] = 0; /* mark this fd as free */
+        errno = ENOENT;
         return -1;
     }
 
+    if ( make )
+    {
+        memset( pfcb, 0, sizeof( struct FCBCPM68K ) );
+        set_filename( pfcb, uname );
+        if ( 0xff == ( 0xff & bdos_cpm( (long) 22, (long) pfcb ) ) ) /* make */
+        {
+            pfcb->n[ 0 ] = 0; /* mark this fd as free */
+            errno = EINVAL; /* directory or disk full. this errno.h has no ENOSPC */
+            return -1;
+        }
+    }
+
     g_aoffsets[ fd ] = 0;
+    g_aappend[ fd ] = ( 0 != ( flags & O_APPEND ) );
     return fd;
 } /*open*/
 
@@ -228,6 +272,15 @@ int close( fd ) int fd;
     pfcb->n[ 0 ] = 0;
     return 0;
 } /*close*/
+
+void azclose() /* called by exit() in cpm.asm. CP/M only records a file's final size in the directory when it's closed */
+{
+    int fd;
+
+    for ( fd = 3; fd < _countof( g_afcb ); fd++ )
+        if ( 0 != g_afcb[ fd ].n[ 0 ] )
+            close( fd );
+} /*azclose*/
 
 long lseek( fd, offset, whence ) int fd; long offset; int whence;
 {
@@ -283,6 +336,7 @@ int unlink( pathname ) char * pathname;
         return -1;
     }
 
+    memset( & fcb, 0, sizeof( fcb ) );
     set_filename( &fcb, pathname );
     result = bdos_cpm( (long) 19, (long) & fcb ); /* delete file */
     if ( 0xff == ( result & 0xff ) )
@@ -293,6 +347,55 @@ int unlink( pathname ) char * pathname;
 
     return 0;
 } /*unlink*/
+
+static long file_size( pfcb ) struct FCBCPM68K * pfcb;
+{
+    long pos, size, result;
+
+    pos = GetRandomIOOffset( pfcb ); /* bdos 35 destroys the current offset, so save it */
+    result = bdos_cpm( (long) 35, (long) pfcb ); /* get file size */
+    if ( 0 != result )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    size = GetRandomIOOffset( pfcb ) * 128; /* 128 byte granularity on file size in CP/M */
+    SetRandomIOOffset( pfcb, pos ); /* restore the position */
+    return size;
+} /*file_size*/
+
+static bool random_read_past_eof( result ) long result; /* unwritten data / unwritten extent */
+{
+    return ( 1 == result || 4 == result );
+} /*random_read_past_eof*/
+
+static long append_offset( pfcb ) struct FCBCPM68K * pfcb;
+{
+    /*
+       CP/M only knows sizes in whole 128-byte records. By convention text ends at the first ^Z
+       in the last record, and write() pads partial records with ^Z, so append from there.
+    */
+
+    long size;
+    int i;
+    uint8_t * pdma;
+
+    size = file_size( pfcb );
+    if ( size <= 0 )
+        return size;
+
+    SetRandomIOOffset( pfcb, (uint32_t) ( size / 128 - 1 ) );
+    if ( 0 != bdos_cpm( (long) 33, (long) pfcb ) ) /* random read of the last record */
+        return size;
+
+    pdma = (uint8_t *) defdma;
+    for ( i = 0; i < 128; i++ )
+        if ( 0x1a == pdma[ i ] )
+            return size - 128 + i;
+
+    return size;
+} /*append_offset*/
 
 int write( fd, buffer, count ) int fd; char * buffer; int count;
 {
@@ -339,16 +442,28 @@ int write( fd, buffer, count ) int fd; char * buffer; int count;
 
         remaining = count;
 
+        if ( g_aappend[ fd ] ) /* O_APPEND: every write goes to the current end of file */
+        {
+            long end;
+            end = append_offset( pfcb );
+            if ( end < 0 )
+                return -1;
+            g_aoffsets[ fd ] = end;
+        }
+
         while ( 0 != remaining )
         {
             record = g_aoffsets[ fd ] / 128;
             SetRandomIOOffset( pfcb, (uint32_t) record );
             remainder = (int) ( g_aoffsets[ fd ] % 128 );
-    
+
             if ( ( 0 != remainder ) || ( remaining < 128 ) ) /* read, update, then write a 128 byte record */
             {
-                result = bdos_cpm( (uint32_t) 33, (long) pfcb ); /* random read of record to be updated */
-                if ( 0xff == ( result & 0xff ) )
+                long rr;
+                rr = bdos_cpm( (uint32_t) 33, (long) pfcb ); /* random read of record to be updated */
+                if ( random_read_past_eof( rr ) )
+                    memset( pdma, 0x1a, 128 ); /* new record: pad with ^Z rather than whatever was in the DMA buffer */
+                else if ( 0 != rr )
                 {
                     errno = EINVAL;
                     return -1;
@@ -398,23 +513,6 @@ int write( fd, buffer, count ) int fd; char * buffer; int count;
     return count;
 } /*write*/
 
-static long file_size( pfcb ) struct FCBCPM68K * pfcb;
-{
-    long pos, size, result;
-
-    pos = GetRandomIOOffset( pfcb ); /* bdos 35 destroys the current offset, so save it */
-    result = bdos_cpm( (long) 35, (long) pfcb ); /* get file size */
-    if ( 0 != result )
-    {
-        errno = EINVAL;
-        return -1;
-    }
-
-    size = GetRandomIOOffset( pfcb ) * 128; /* 128 byte granularity on file size in CP/M */
-    SetRandomIOOffset( pfcb, pos ); /* restore the position */
-    return size;
-} /*file_size*/
-
 int read( fd, buffer, count ) int fd; char * buffer; int count;
 {
     int i, result, remaining, to_copy, remainder;
@@ -429,6 +527,7 @@ int read( fd, buffer, count ) int fd; char * buffer; int count;
     if ( 0 == fd )
     {
         /* todo: handle read from stdin */
+        errno = EINVAL;
         return -1;
     }
     else
@@ -446,24 +545,29 @@ int read( fd, buffer, count ) int fd; char * buffer; int count;
 
         pfcb = & g_afcb[ fd ];
         size = file_size( pfcb );
+        if ( size < 0 )
+            return -1;
         pdma = (uint8_t *) defdma;
         buf = (uint8_t *) buffer;
         remaining = count;
 
         while ( 0 != remaining )
         {
+            if ( (long) g_aoffsets[ fd ] >= size ) /* at or past the end, including after an lseek beyond it */
+                break;
+
             record = g_aoffsets[ fd ] / 128;
             SetRandomIOOffset( pfcb, (uint32_t) record );
 
-            if ( size == ( record * 128 ) )
-                break;
-
             remainder = g_aoffsets[ fd ] % 128;
-    
+
             if ( ( 0 != remainder ) || ( remaining < 128 ) )
             {
-                int result = bdos_cpm( (long) 33, (long) pfcb ); /* random read of record */
-                if ( 0xff == ( result & 0xff ) )
+                long rr;
+                rr = bdos_cpm( (long) 33, (long) pfcb ); /* random read of record */
+                if ( random_read_past_eof( rr ) )
+                    break;
+                if ( 0 != rr )
                 {
                     errno = EINVAL;
                     return -1;
@@ -489,8 +593,11 @@ int read( fd, buffer, count ) int fd; char * buffer; int count;
             }
             else /* read a 128 byte record */
             {
-                result = bdos_cpm( (long) 33, (long) pfcb ); /* random read */
-                if ( 0 != result && 1 != result ) /* success or success and now at end of file */
+                long rr;
+                rr = bdos_cpm( (long) 33, (long) pfcb ); /* random read */
+                if ( random_read_past_eof( rr ) ) /* no data in this record; don't return the DMA buffer's contents */
+                    break;
+                if ( 0 != rr )
                 {
                     errno = EINVAL;
                     return -1;
@@ -499,9 +606,6 @@ int read( fd, buffer, count ) int fd; char * buffer; int count;
                 buf += 128;
                 g_aoffsets[ fd ] += 128;
                 remaining -= 128;
-
-                if ( 1 == result ) /* at end of file, so can't read more */
-                    break;
             }
         }
     }
@@ -516,8 +620,8 @@ int isatty( fd ) int fd;
 
     if ( ( fd < 0 ) || ( fd >= _countof( g_afcb ) ) || ( 0 == g_afcb[ fd ].n[ 0 ] ) )
     {
-        errno = EINVAL;
-        return -1;
+        errno = EBADF;
+        return 0; /* isatty() is a yes/no question */
     }
 
     errno = 0;
@@ -536,6 +640,7 @@ int rename( oldpath, newpath ) char * oldpath; char * newpath;
         return -1;
     }
 
+    memset( buf, 0, sizeof( buf ) );
     pold = (struct FCBCPM68K *) & buf;
     set_filename( pold, oldpath );
 

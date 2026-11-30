@@ -20,9 +20,9 @@ _connum ds.w    1               ; loader's number for console
 
 ; used by macos code
 _cls_   ds.l    1
-arg0_value dc.b 'cpmapp'
+arg0_value dc.b 'cpmapp',0
 
-                bss argvals,256                 ; array of pointers to command line arguments
+                bss argvals,264                 ; argv[0], up to 64 arguments from a 127-byte tail, and the NULL terminator
                 bss cmdtail_copy,128            ; a copy of the command tail because it gets overwritten
 
                 public __H1_org,__H1_end        ;*jd 27 Oct 86
@@ -36,6 +36,7 @@ arg0_value dc.b 'cpmapp'
                 public _memcpy
                 public _exit
                 public _bdos_cpm
+                public _azclose                 ; in azcpm.c: closes raw files still open at exit
 
 ;##################################
 .begin:
@@ -49,18 +50,18 @@ arg0_value dc.b 'cpmapp'
 ; Calculate length of BSS segment and initialize address register
                 move.l  #__H2_end,d0            ;*jd 27 Oct 86
                 sub.l   #__H2_org,d0            ;*jd 27 Oct 86
-                beq    .2end                    ; skip if no BSS segment
                 lsr.l   #1,d0                   ; divide length by 2 and clear words
+                beq    .2end                    ; skip if no BSS segment
                 move.l  #__H2_org,a0            ; BSS base address
 
-; Initialize BSS segment to 0
+; Initialize BSS segment to 0. A 32-bit count: dbra only counts 16 bits and runs count+1 times.
 .2
                 clr.w   (a0)+
-                dbra    d0,.2
-
-                move.w  #1,_connum              ; save loader's console number
+                subq.l  #1,d0
+                bne     .2
 ;
 .2end
+                move.w  #1,_connum              ; save loader's console number (after clearing BSS, which may hold it)
 
 ; Initialize heap ptrs
                 move.l  4(a7),a1                ; load a pointer to the base page
@@ -88,6 +89,10 @@ arg0_value dc.b 'cpmapp'
                 move.l a0,_defdma
                 clr.l d3
                 move.b (a0),d3                  ; tail length in d3
+                cmpi.l #127,d3                  ; the tail can't extend past the 256-byte base page
+                bls .tail_len_ok
+                moveq #127,d3
+.tail_len_ok:
 
                 adda.l #1,a0                    ; make a copy of the command tail because it'll get reused as the DMA later
                 move.w d3,-(a7)                 ; size_t is a word
@@ -97,28 +102,31 @@ arg0_value dc.b 'cpmapp'
                 adda.l #10,a7
 
                 move.l #cmdtail_copy,a0
-                clr.l d0                        ; offset into the command tail
-.next_argument:                                 ; copy a pointer to each argument to the argvals array
-                cmp.l d0,d3
-                beq .call_main
-                addi.l #1,d4
-                move.l a0,(a4)
-                adda.l #4,a4                    ; a4 points to the next argv to write
-.next_sp_check:
-                cmpi.b #32,(a0)
-                bne .notspace
-                clr.b (a0)
-                adda.l #1,a0
-                addi.l #1,d0
-                bra .next_argument
-.notspace:
-                adda.l #1,a0
-                addi.l #1,d0
-                cmp.l d0,d3                     ; at the end of the string?
-                beq .call_main
-                bra .next_sp_check
+                clr.b 0(a0,d3.l)                ; null-terminate the copy
 
-.call_main:
+; split the tail at runs of spaces. leading, trailing, and repeated spaces don't create empty arguments.
+; a 127-character tail has at most 64 arguments, so argvals (argv[0] + 64 + NULL) can't overflow.
+.skip_spaces:
+                move.b (a0),d0
+                beq .args_done
+                cmpi.b #32,d0
+                bne .arg_start
+                clr.b (a0)+                     ; terminate the previous argument / skip the space
+                bra .skip_spaces
+.arg_start:
+                addq.l #1,d4                    ; argc++
+                move.l a0,(a4)+                 ; argv[argc-1] = start of this argument
+.arg_scan:
+                addq.l #1,a0
+                move.b (a0),d0
+                beq .args_done
+                cmpi.b #32,d0
+                bne .arg_scan
+                clr.b (a0)+                     ; terminate this argument
+                bra .skip_spaces
+.args_done:
+                clr.l (a4)                      ; argv[argc] = NULL per the C standard
+
                 move.l d6,-(a7)                 ; push main()'s 3 arguments on the stack
                 move.l a3,-(a7)
                 move.w d4,-(a7)                 ; argc is a word
@@ -126,11 +134,22 @@ arg0_value dc.b 'cpmapp'
                 jsr _main
 
                 adda.l #10,a7                   ; restore sp
-                rts
+
+; returning from main is equivalent to exit(main(...)): flush and close files, then exit to cp/m
+                move.w d0,-(a7)                 ; int is a word
+                jsr _exit
 
 ;##################################
-_exit:
+_exit:                                          ; C exit(). this library has no exit() of its own
 ;                dc.w    $a9f4                   ; macos toolbox a-line ExitToShell
+
+                move.l _cls_,d0                 ; stdio (putc) sets cls_ to its flush/close-all routine
+                beq .no_cls
+                clr.l _cls_                     ; don't run it twice if it calls exit()
+                move.l d0,a0
+                jsr (a0)
+.no_cls:
+                jsr _azclose                    ; close raw files so CP/M records their sizes
 
                 clr.l d1                        ; clear the high bits of the exit code
                 move.w 4(a7),d1                 ; move the exit code to d1 and invoke the cp/m 68k exit trap
