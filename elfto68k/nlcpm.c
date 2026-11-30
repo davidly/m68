@@ -43,6 +43,13 @@ struct FCBCPM68K // file control block for cp/m
 
     void set_filename( const char * p )
     {
+        // Only touch the first 16 bytes: rename() packs two of these headers into one 32-byte block.
+        // Open/make/delete/rename require the drive (0 == default) and extent fields to be zero.
+        dr = 0;
+        ex = 0;
+        s1 = 0;
+        s2 = 0;
+        rc = 0;
         memset( n, ' ', 8 );
         memset( t, ' ', 3 );
         char * dot = strchr( p, '.' );
@@ -166,15 +173,31 @@ uint32_t g_eh_data = 0;                // C++ eh frame data for __register_frame
 char * g_current_brk = 0;              // brk. initialized by _init_nlcpm() at startup
 struct FCBCPM68K g_afcb[ 20 ];         // file descriptors index into this array. initialized by _init_nlcpm() at startup
 static uint32_t g_aoffsets[ 20 ];      // current file offset for the g_afcb files
+static bool g_aappend[ 20 ];           // true if the file was opened with O_APPEND
 
 extern "C" void __attribute__((noreturn)) exit_cpm( int status );
 extern "C" long bdos_cpm( long number, long arg0 );
-extern "C" int kill( pid_t pid, int sig ) { exit_cpm( 0 ); }
 extern "C" pid_t getpid( void ) { return 0x4955; } // IU is the best
 extern "C" void _exit( int code ) { exit_cpm( code ); }
 extern "C" void __register_frame( uint32_t eh_data );
 extern "C" void __libc_fini_array( void );
 extern "C" void __deregister_frame( uint32_t eh_data );
+extern "C" void __call_exitprocs( int code, void * d ); // newlib: runs atexit() handlers in reverse order
+
+extern "C" int kill( pid_t pid, int sig )
+{
+    if ( pid != getpid() )
+    {
+        errno = ESRCH;
+        return -1;
+    }
+
+    if ( 0 == sig ) // existence check
+        return 0;
+
+    // raise()/abort() land here. Report the failure like a shell would rather than claiming success.
+    exit_cpm( 128 + sig );
+} //kill
 
 extern "C" void _init_nlcpm() // called by _init()
 {
@@ -193,9 +216,26 @@ extern "C" void _fini_nlcpm() // called by _fini()
         __deregister_frame( g_eh_data );
 } //_fini_nlcpm
 
+extern "C" int close( int fd );
+
 extern "C" void exit( int status )
 {
-    __libc_fini_array(); // cleanup resources allocated by the C runtime
+    // _start calls exit() with main's return value, so this is the single shutdown path.
+    // Guard against exit() being called again from an atexit handler or destructor.
+    static bool exiting = false;
+    if ( !exiting )
+    {
+        exiting = true;
+        __call_exitprocs( status, 0 ); // atexit() handlers, in reverse registration order
+        __libc_fini_array();           // static destructors and _fini
+        fflush( 0 );                   // write buffered data for every open FILE
+
+        // CP/M only records a file's final size in the directory when it is closed.
+        for ( int fd = 3; fd < _countof( g_afcb ); fd++ )
+            if ( 0 != g_afcb[ fd ].n[ 0 ] )
+                close( fd );
+    }
+
     exit_cpm( status );
 } //exit
 
@@ -224,6 +264,9 @@ extern "C" long sysconf( int name )
 
 bool ValidCPMFilename( const char * pc )
 {
+    if ( 0 == pc[ 0 ] )
+        return false;
+
     if ( !strcmp( pc, "." ) )
         return false;
 
@@ -275,6 +318,29 @@ uint32_t file_size( FCBCPM68K & fcb )
     return size;
 } //file_size
 
+static bool random_read_past_eof( int result ) { return 1 == result || 4 == result; } // unwritten data / unwritten extent
+
+uint32_t append_offset( FCBCPM68K & fcb )
+{
+    // CP/M only knows sizes in whole 128-byte records. By convention text ends at the first ^Z
+    // in the last record, and write() pads partial records with ^Z, so append from there.
+
+    uint32_t size = file_size( fcb );
+    if ( (uint32_t) -1 == size || 0 == size )
+        return size;
+
+    fcb.SetRandomIOOffset( size / 128 - 1 );
+    if ( 0 != bdos_cpm( 33, (long) & fcb ) ) // random read of the last record
+        return size;
+
+    uint8_t * pdma = & g_base_page->cb_command_tail;
+    for ( uint32_t i = 0; i < 128; i++ )
+        if ( 0x1a == pdma[ i ] )
+            return size - 128 + i;
+
+    return size;
+} //append_offset
+
 extern "C" int open( const char * pathname, int flags, ... )
 {
     if ( !ValidCPMFilename( pathname ) )
@@ -294,38 +360,61 @@ extern "C" int open( const char * pathname, int flags, ... )
         return -1;
     }
 
+    // CP/M has no permissions, so the O_CREAT mode argument is ignored.
+
     FCBCPM68K & fcb = g_afcb[ fd ];
+    memset( & fcb, 0, sizeof( fcb ) );
     fcb.set_filename( pathname );
 
-    int mode = 0;
+    // Make never checks for an existing file: on real CP/M it adds a duplicate directory entry.
+    // So always try to open first, and delete before making when truncating.
 
-    if ( 0 != ( flags & O_CREAT ) )
+    bool exists = ( 0xff != ( 0xff & bdos_cpm( 15, (long) & fcb ) ) ); // open
+    bool make = false;
+
+    if ( exists )
     {
-        va_list ap;
-        va_start( ap, flags );
-        mode = va_arg( ap, int );
-        va_end( ap );
+        if ( ( flags & O_CREAT ) && ( flags & O_EXCL ) )
+        {
+            bdos_cpm( 16, (long) & fcb ); // close
+            fcb.n[ 0 ] = 0; // mark this fd as free
+            errno = EEXIST;
+            return -1;
+        }
+
+        if ( flags & O_TRUNC )
+        {
+            bdos_cpm( 16, (long) & fcb ); // close
+            FCBCPM68K del;
+            memset( & del, 0, sizeof( del ) );
+            del.set_filename( pathname );
+            bdos_cpm( 19, (long) & del ); // delete
+            make = true;
+        }
     }
-
-    uint32_t result = 0;
-    bool create = ( 0 != ( flags & ( O_CREAT | O_TRUNC ) ) );
-
-    if ( create )
-        result = bdos_cpm( 22, (long) & fcb ); // make
+    else if ( flags & O_CREAT )
+        make = true;
     else
-        result = bdos_cpm( 15, (long) & fcb ); // open
-
-    if ( 255 == result )
     {
-        g_afcb[ fd ].n[ 0 ] = 0; // mark this fd as free
-        if ( create )
-            errno = EINVAL;
-        else
-            errno = ENOENT;
+        fcb.n[ 0 ] = 0; // mark this fd as free
+        errno = ENOENT;
         return -1;
     }
 
+    if ( make )
+    {
+        memset( & fcb, 0, sizeof( fcb ) );
+        fcb.set_filename( pathname );
+        if ( 0xff == ( 0xff & bdos_cpm( 22, (long) & fcb ) ) ) // make
+        {
+            fcb.n[ 0 ] = 0; // mark this fd as free
+            errno = ENOSPC;
+            return -1;
+        }
+    }
+
     g_aoffsets[ fd ] = 0;
+    g_aappend[ fd ] = ( 0 != ( flags & O_APPEND ) );
     return fd;
 } //open
 
@@ -414,14 +503,14 @@ extern "C" _READ_WRITE_RETURN_TYPE write( int fd, const void * buffer, size_t co
     if ( 0 == count )
         return 0;
 
-    if ( 1 == fd )
+    if ( 1 == fd || 2 == fd ) // stdout and stderr both go to the console
     {
         for ( size_t i = 0; i < count; i++ )
             bdos_cpm( 2, (uint32_t) ( (char *) buffer )[ i ] );
     }
     else
     {
-        if ( fd < 3 )
+        if ( fd < 3 ) // only stdin remains; tests expect EACCES
         {
             errno = EACCES;
             return -1;
@@ -446,18 +535,28 @@ extern "C" _READ_WRITE_RETURN_TYPE write( int fd, const void * buffer, size_t co
 
         uint32_t remaining = count;
 
+        if ( g_aappend[ fd ] ) // O_APPEND: every write goes to the current end of file
+        {
+            uint32_t end = append_offset( fcb );
+            if ( (uint32_t) -1 == end )
+                return -1;
+            g_aoffsets[ fd ] = end;
+        }
+
         while ( 0 != remaining )
         {
             uint32_t record = g_aoffsets[ fd ] / 128;
             fcb.SetRandomIOOffset( record );
             uint32_t remainder = g_aoffsets[ fd ] % 128;
-    
+
             if ( ( 0 != remainder ) || ( remaining < 128 ) ) // read, update, then write a 128 byte record
             {
                 int result = bdos_cpm( 33, (long) & fcb ); // random read of record to be updated
-                if ( 0xff == ( result & 0xff ) )
+                if ( random_read_past_eof( result ) )
+                    memset( pdma, 0x1a, 128 ); // new record: pad with ^Z rather than whatever was in the DMA buffer
+                else if ( 0 != result )
                 {
-                    errno = EINVAL;
+                    errno = EIO;
                     return -1;
                 }
 
@@ -533,26 +632,30 @@ extern "C" _READ_WRITE_RETURN_TYPE read( int fd, void * buffer, size_t count )
 
         FCBCPM68K & fcb = g_afcb[ fd ];
         uint32_t size = file_size( fcb );
+        if ( (uint32_t) -1 == size )
+            return -1;
         uint8_t * pdma = & g_base_page->cb_command_tail;
         uint8_t * buf = (uint8_t *) buffer;
         remaining = count;
 
         while ( 0 != remaining )
         {
+            if ( g_aoffsets[ fd ] >= size ) // at or past the end, including after an lseek beyond it
+                break;
+
             uint32_t record = g_aoffsets[ fd ] / 128;
             fcb.SetRandomIOOffset( record );
 
-            if ( size == ( record * 128 ) )
-                break;
-
             uint32_t remainder = g_aoffsets[ fd ] % 128;
-    
+
             if ( ( 0 != remainder ) || ( remaining < 128 ) )
             {
                 int result = bdos_cpm( 33, (long) & fcb ); // random read of record
-                if ( 0xff == ( result & 0xff ) )
+                if ( random_read_past_eof( result ) )
+                    break;
+                if ( 0 != result )
                 {
-                    errno = EINVAL;
+                    errno = EIO;
                     return -1;
                 }
 
@@ -577,18 +680,17 @@ extern "C" _READ_WRITE_RETURN_TYPE read( int fd, void * buffer, size_t count )
             else // read a 128 byte record
             {
                 int result = bdos_cpm( 33, (long) & fcb ); // random read
-                if ( 0 != result && 1 != result ) // success or success and now at end of file
+                if ( random_read_past_eof( result ) ) // no data in this record; don't return the DMA buffer's contents
+                    break;
+                if ( 0 != result )
                 {
-                    errno = EINVAL;
+                    errno = EIO;
                     return -1;
                 }
                 memcpy( buf, pdma, 128 );
                 buf += 128;
                 g_aoffsets[ fd ] += 128;
                 remaining -= 128;
-
-                if ( 1 == result ) // at end of file, so can't read more
-                    break;
             }
         }
     }
@@ -605,6 +707,7 @@ extern "C" int unlink( const char * pathname )
     }
 
     FCBCPM68K fcb;
+    memset( & fcb, 0, sizeof( fcb ) );
     fcb.set_filename( pathname );
     int result = bdos_cpm( 19, (long) & fcb ); // delete file
     if ( 0xff == ( result & 0xff ) )
@@ -646,10 +749,11 @@ extern "C" int fdatasync( int fd )
     return 0;
 } //fdatasync
 
+extern "C" int stat( const char * pathname, struct stat * statbuf );
+
 extern "C" int fstatat( int fd, const char * path, struct stat * statbuf, int flag )
 {
-    printf( "fstatat not implemented error\n" );
-    return -1;
+    return stat( path, statbuf ); // no folders or links, so ignore fd and flag like openat/unlinkat
 } //fstatat
 
 extern "C" int fstat( int fd, struct stat * statbuf )
@@ -815,6 +919,7 @@ extern "C" int rename( const char * oldpath, const char * newpath )
     // two 16-byte FCB starting fields
 
     uint8_t buf[ 32 ];
+    memset( buf, 0, sizeof( buf ) );
     FCBCPM68K * pold = (FCBCPM68K *) & buf;
     pold->set_filename( oldpath );
 
@@ -837,7 +942,13 @@ extern "C" int rename( const char * oldpath, const char * newpath )
 
 extern "C" int usleep( useconds_t usec ) { return 0; }
 extern "C" int nanosleep( const struct timespec * duration, struct timespec * rem ) { return 0; }
-extern "C" int isatty( int fd ) { return 1; /* probably some way to make this work */ }
+extern "C" int isatty( int fd )
+{
+    if ( fd >= 0 && fd <= 2 ) // stdin, stdout, and stderr are the console
+        return 1;
+    errno = ENOTTY;
+    return 0;
+} //isatty
 extern "C" char * getcwd( char * buf, size_t size ) { strcpy( buf, "." ); return buf; }
 extern "C" int chdir( const char * path ) { return 0; }
 extern "C" int mkdirat( int dirfd, const char * path, mode_t mode ) { return 0; }
@@ -876,7 +987,9 @@ extern "C" int gettimeofday( struct timeval *tv, void *tz )
         return -1;
     }
 
-    tv->tv_sec = (uint32_t) dt.day * 24ul * 60ul * 60ul;
+    // CP/M day 1 is 1 January 1978, which is day 2922 since the Unix epoch (8 years, 2 of them leap years).
+    const uint32_t cpm_day1_unix_days = 2922;
+    tv->tv_sec = ( (uint32_t) dt.day - 1 + cpm_day1_unix_days ) * 24ul * 60ul * 60ul;
     tv->tv_sec += (uint32_t) bcd_to_uint8_t( dt.hour ) * 60ul * 60ul;
     tv->tv_sec += (uint32_t) bcd_to_uint8_t( dt.minute ) * 60ul;
     tv->tv_sec += (uint32_t) bcd_to_uint8_t( result );
@@ -908,8 +1021,9 @@ extern "C" int clock_gettime( clockid_t id, struct timespec * res )
 int getentropy( void *buffer, size_t length )
 {
     uint8_t * p = (uint8_t *) buffer;
+    // CP/M has no entropy source. Fill every byte deterministically (this is not random).
     for ( size_t i = 0; i < length; i++ )
-        *p = i;
+        p[ i ] = (uint8_t) i;
     return 0;
 } //getentropy
 
@@ -958,7 +1072,7 @@ static void fprintf_putc( char c )
 {
     if ( lf_to_crlf && 10 == c ) // this is CP/M 68k, whose C runtime converts 10 to 13 + 10
     {
-        printf_full_len++;
+        fprintf_full_len++;
         char cr = 13;
         fwrite( &cr, 1, 1, g_fprintf_FILE );
     }
@@ -1104,7 +1218,7 @@ static void _doprnt(
         int      base;
         char     c;
         int      capitals;
-        int      num_width = 4;
+        int      num_width;
 
         while ((c = *fmt) != '\0') {
             if (c != '%') {
@@ -1116,6 +1230,7 @@ static void _doprnt(
             fmt++;
 
             length = 0;
+            num_width = 4; // per conversion: a %lld must not make later %d read 64-bit arguments
             prec = -1;
             ladjust = false;
             padc = ' ';
@@ -1347,12 +1462,7 @@ static void _doprnt(
                     capitals=16;        /* Print in upper case */
                     goto print_unsigned;
 
-                case 'z':
-                    truncate = _doprnt_truncates;
-                    base = 16;
-                    goto print_signed;
-                        
-                case 'Z':
+                case 'Z': // lower case z is consumed above as the size_t length modifier
                     base = 16;
                     capitals=16;        /* Print in upper case */
                     goto print_signed;
@@ -1479,15 +1589,27 @@ extern int printf( const char *fmt, ... )
     return printf_full_len;
 } //printf
 
-static int copybyte_buf_len = 0;
-static int copybyte_full_len = 0;
+static bool copybyte_limited = false; // false for sprintf: no size limit
+static size_t copybyte_buf_len = 0;   // buffer size including the null terminator when limited
+static size_t copybyte_full_len = 0;
 static char *copybyte_str;
+
+static void copybyte_start( char * buf, bool limited, size_t n )
+{
+    copybyte_limited = limited;
+    copybyte_buf_len = n;
+    copybyte_full_len = 0;
+    copybyte_str = buf;
+
+    if ( !limited || 0 != n ) // terminate even if nothing is printed. snprintf( 0, 0, ... ) writes nothing.
+        *buf = 0;
+} //copybyte_start
 
 static void copybyte( char byte )
 {
     copybyte_full_len++;
 
-    if ( 0 == copybyte_buf_len || copybyte_full_len < copybyte_buf_len )
+    if ( !copybyte_limited || copybyte_full_len < copybyte_buf_len )
     {
         *copybyte_str++ = byte;
         *copybyte_str = 0;
@@ -1498,25 +1620,21 @@ int __attribute__((weak)) sprintf( char *buf, const char *fmt, ... )
 {
     va_list listp;
     va_start( listp, fmt );
-    copybyte_buf_len = 0;
-    copybyte_full_len = 0;
-    copybyte_str = buf;
+    copybyte_start( buf, false, 0 );
     _doprnt( fmt, &listp, copybyte, 16 );
     va_end( listp );
-    return copybyte_full_len;
+    return (int) copybyte_full_len;
 } //sprintf
 
 int __attribute__((weak)) snprintf( char *buf, size_t n, const char *fmt, ... )
 {
     va_list listp;
     va_start( listp, fmt );
-    copybyte_buf_len = (int) n;
-    copybyte_full_len = 0;
-    copybyte_str = buf;
+    copybyte_start( buf, true, n );
     _doprnt( fmt, &listp, copybyte, 16 );
     va_end( listp );
-    return copybyte_full_len;
-} //sprintf
+    return (int) copybyte_full_len;
+} //snprintf
 
 int __attribute__((weak)) fprintf( FILE * fp, const char *fmt, ... )
 {
@@ -1550,9 +1668,7 @@ int __attribute__((weak)) vfprintf( FILE * fp, const char * fmt, va_list args )
 
 extern char * floattoa( char * buffer, float f, int precision )
 {
-    copybyte_str = buffer;
-    copybyte_buf_len = 0;
-    copybyte_full_len = 0;
+    copybyte_start( buffer, false, 0 );
     printfloat( f, 6, copybyte );
     return buffer;
 } //floattoa

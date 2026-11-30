@@ -31,10 +31,11 @@ _start:
     move.l %d0, -(%a7)
     jsr main                    /* run the actual app */
     adda.l #12, %a7
-    move.l %d0, %d7             /* save app exit code */
-    jsr __libc_fini_array
-    move.l %d7, -(%a7)          /* push the exit code */
-    jsr exit_emulator
+
+    /* returning from main is equivalent to exit(): run atexit handlers and destructors, */
+    /* flush stdio, then exit to the emulator. exit() doesn't return. */
+    move.l %d0, -(%a7)          /* push the exit code */
+    jsr exit
 
 ##################################
   .global _init
@@ -64,7 +65,7 @@ _fini:
     move.l %d0, -(%a7)
     jsr getauxval
     adda.l #4, %a7
-    tst %d0
+    tst.l %d0                   /* .l: a bare tst is tst.w and misses addresses whose low word is 0 */
     beq _fini_done              /* any C++ exception frames to deregister? */
     move.l %d0, -(%a7)
     jsr __deregister_frame
@@ -90,11 +91,12 @@ syscall:
     trap #0                                     /* linux syscall */
     cmp.l #-4095, %d0                           /* this really can be one compare then check the carry flag... */
     jcs syscall_return                          /* check for an error. if ( ( result < 0 ) && ( result > -4096 ) ) */
-    move.l %d0, %d1                             /* there was an error, so update errno and return -1 */
+    move.l %d0, %d2                             /* there was an error, so update errno and return -1 */
+                                                /* d2 (saved above) survives the call; d1 is scratch for __errno */
     jsr __errno                                 /* the address of errno is now in d0 */
     move.l %d0, %a0
-    neg.l %d1
-    move.l %d1, (%a0)                           /* errno = -result; */
+    neg.l %d2
+    move.l %d2, (%a0)                           /* errno = -result; */
     moveq #-1, %d0                              /* return -1 */
   syscall_return:
     movem.l (%a7)+, %d6/%d5/%d4/%d3/%d2         /* restore saved registers */

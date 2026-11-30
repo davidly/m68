@@ -37,6 +37,7 @@ template <class T> inline T get_min( T a, T b )
 #define LINUX_AT_FDCWD -100
 
 extern "C" void __libc_fini_array( void );
+extern "C" void __call_exitprocs( int code, void * d ); // newlib: runs atexit() handlers in reverse order
 extern "C" void __attribute__((noreturn)) exit_emulator( int status );
 extern "C" long syscall( long number, ... ); // up to 6 arguments after the number
 
@@ -88,8 +89,22 @@ namespace std
     }
 }
 
-extern "C" int kill( pid_t pid, int sig ) { exit_emulator( 0 ); }
 extern "C" pid_t getpid( void ) { return 0x4955; } // IU is the best
+
+extern "C" int kill( pid_t pid, int sig )
+{
+    if ( pid != getpid() )
+    {
+        errno = ESRCH;
+        return -1;
+    }
+
+    if ( 0 == sig ) // existence check
+        return 0;
+
+    // raise()/abort() land here. Report the failure like a shell would rather than claiming success.
+    exit_emulator( 128 + sig );
+} //kill
 extern "C" void _exit( int code ) { exit_emulator( code ); }
 
 extern "C" int close( int fd )
@@ -238,6 +253,12 @@ extern "C" char * realpath( const char * __restrict path, char * __restrict reso
         return NULL;
     }
 
+    if ( 0 == path[ 0 ] )
+    {
+        errno = ENOENT;
+        return NULL;
+    }
+
     char *result_buf = resolved_path;
     if ( 0 == result_buf )
     {
@@ -308,7 +329,7 @@ extern "C" char * realpath( const char * __restrict path, char * __restrict reso
         token = strtok_r( NULL, "/", &saveptr );
     }
 
-    // Handle trailing '/' for directories
+    // Handle trailing '/' for directories. path is non-empty: an empty path was rejected above.
     if ( path[ strlen( path ) - 1 ] == '/' && strcmp( result_buf, "/" ) != 0 )
         append_path_component( result_buf, "" ); // Add trailing slash
 
@@ -368,7 +389,9 @@ extern "C" int fdatasync( int fd )
 extern "C" char * getcwd( char * buf, size_t size )
 {
     int len = (int) syscall( SYS_getcwd, buf, size );
-    if ( len < 1 )
+    if ( len < 0 )
+        return 0; // syscall() already set errno (e.g. ERANGE when buf is too small)
+    if ( 0 == len )
     {
         errno = EINVAL;
         return 0;
@@ -388,8 +411,17 @@ extern "C" int rmdir( const char * path )
 
 extern "C" int select( int nfds, fd_set * readfds, fd_set * writefds, fd_set * exceptfds, struct timeval * timeout )
 {
-    // map to pselect6 which means timespec no timeval and 0 sigset
-    return (int) syscall( SYS_pselect6, nfds, readfds, writefds, exceptfds, 0, 0 );
+    // map to pselect6 which means timespec no timeval and 0 sigset.
+    // Pass the timeout through: a null timespec means block forever, which isn't what a caller polling with { 0, 0 } wants.
+    timespec_syscall ts = { 0 };
+    timespec_syscall * pts = 0;
+    if ( timeout )
+    {
+        ts.tv_sec = timeout->tv_sec;
+        ts.tv_nsec = (uint64_t) timeout->tv_usec * 1000;
+        pts = & ts;
+    }
+    return (int) syscall( SYS_pselect6, nfds, readfds, writefds, exceptfds, pts, 0 );
 } //select
 
 ssize_t readlinkat( int dirfd, const char * pathname, char * buf, size_t bufsiz )
@@ -457,7 +489,17 @@ extern "C" _READ_WRITE_RETURN_TYPE write( int fd, const void * buf, size_t count
 
 extern "C" void exit( int status )
 {
-    __libc_fini_array(); // cleanup resources allocated by the C runtime
+    // _start calls exit() with main's return value, so this is the single shutdown path.
+    // Guard against exit() being called again from an atexit handler or destructor.
+    static bool exiting = false;
+    if ( !exiting )
+    {
+        exiting = true;
+        __call_exitprocs( status, 0 ); // atexit() handlers, in reverse registration order
+        __libc_fini_array();           // static destructors and _fini
+        fflush( 0 );                   // write buffered data for every open FILE
+    }
+
     exit_emulator( status );
 } //exit
 
@@ -562,7 +604,22 @@ int closedir( DIR * dir )
 
 int getentropy( void *buffer, size_t length )
 {
-    return syscall( SYS_getrandom, buffer, length, 0 );
+    // getrandom returns the byte count, but getentropy returns 0 on success and is limited to 256 bytes.
+    if ( length > 256 )
+    {
+        errno = EIO;
+        return -1;
+    }
+
+    long result = syscall( SYS_getrandom, buffer, length, 0 );
+    if ( -1 == result )
+        return -1;
+    if ( (size_t) result != length )
+    {
+        errno = EIO;
+        return -1;
+    }
+    return 0;
 } //getentropy
 
 extern "C" int ioctl( int fd, unsigned long op, ... )
@@ -638,7 +695,7 @@ static void fprintf_putc( char c )
 {
     if ( lf_to_crlf && 10 == c ) // this is CP/M 68k, whose C runtime converts 10 to 13 + 10
     {
-        printf_full_len++;
+        fprintf_full_len++;
         char cr = 13;
         fwrite( &cr, 1, 1, g_fprintf_FILE );
     }
@@ -790,7 +847,7 @@ static void _doprnt(
         int      base;
         char     c;
         int      capitals;
-        int      num_width = 4;
+        int      num_width;
 
         while ((c = *fmt) != '\0') {
             if (c != '%') {
@@ -802,6 +859,7 @@ static void _doprnt(
             fmt++;
 
             length = 0;
+            num_width = 4; // per conversion: a %lld must not make later %d read 64-bit arguments
             prec = -1;
             ladjust = false;
             padc = ' ';
@@ -1033,12 +1091,7 @@ static void _doprnt(
                     capitals=16;        /* Print in upper case */
                     goto print_unsigned;
 
-                case 'z':
-                    truncate = _doprnt_truncates;
-                    base = 16;
-                    goto print_signed;
-
-                case 'Z':
+                case 'Z': // lower case z is consumed above as the size_t length modifier
                     base = 16;
                     capitals=16;        /* Print in upper case */
                     goto print_signed;
@@ -1165,15 +1218,27 @@ extern int printf( const char *fmt, ... )
     return printf_full_len;
 } //printf
 
-static int copybyte_buf_len = 0;
-static int copybyte_full_len = 0;
+static bool copybyte_limited = false; // false for sprintf: no size limit
+static size_t copybyte_buf_len = 0;   // buffer size including the null terminator when limited
+static size_t copybyte_full_len = 0;
 static char *copybyte_str;
+
+static void copybyte_start( char * buf, bool limited, size_t n )
+{
+    copybyte_limited = limited;
+    copybyte_buf_len = n;
+    copybyte_full_len = 0;
+    copybyte_str = buf;
+
+    if ( !limited || 0 != n ) // terminate even if nothing is printed. snprintf( 0, 0, ... ) writes nothing.
+        *buf = 0;
+} //copybyte_start
 
 static void copybyte( char byte )
 {
     copybyte_full_len++;
 
-    if ( 0 == copybyte_buf_len || copybyte_full_len < copybyte_buf_len )
+    if ( !copybyte_limited || copybyte_full_len < copybyte_buf_len )
     {
         *copybyte_str++ = byte;
         *copybyte_str = 0;
@@ -1184,25 +1249,21 @@ int __attribute__((weak)) sprintf( char *buf, const char *fmt, ... )
 {
     va_list listp;
     va_start( listp, fmt );
-    copybyte_buf_len = 0;
-    copybyte_full_len = 0;
-    copybyte_str = buf;
+    copybyte_start( buf, false, 0 );
     _doprnt( fmt, &listp, copybyte, 16 );
     va_end( listp );
-    return copybyte_full_len;
+    return (int) copybyte_full_len;
 } //sprintf
 
 int __attribute__((weak)) snprintf( char *buf, size_t n, const char *fmt, ... )
 {
     va_list listp;
     va_start( listp, fmt );
-    copybyte_buf_len = (int) n;
-    copybyte_full_len = 0;
-    copybyte_str = buf;
+    copybyte_start( buf, true, n );
     _doprnt( fmt, &listp, copybyte, 16 );
     va_end( listp );
-    return copybyte_full_len;
-} //sprintf
+    return (int) copybyte_full_len;
+} //snprintf
 
 int __attribute__((weak)) fprintf( FILE * fp, const char *fmt, ... )
 {
@@ -1236,9 +1297,7 @@ int __attribute__((weak)) vfprintf( FILE * fp, const char * fmt, va_list args )
 
 extern char * floattoa( char * buffer, float f, int precision )
 {
-    copybyte_str = buffer;
-    copybyte_buf_len = 0;
-    copybyte_full_len = 0;
+    copybyte_start( buffer, false, 0 );
     printfloat( f, 6, copybyte );
     return buffer;
 } //floattoa

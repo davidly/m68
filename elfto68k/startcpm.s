@@ -26,6 +26,10 @@ _start:
     adda.l #128, %a0            /* point to command tail len */
     clr.l %d3
     move.b (%a0), %d3           /* tail length in d3 */
+    cmpi.l #127, %d3            /* the tail can't extend past the 256-byte base page */
+    bls _tail_len_ok
+    moveq #127, %d3
+  _tail_len_ok:
 
     adda.l #1, %a0              /* make a copy of the command tail because it'll get reused as the DMA later */
     move.l %d3, -(%a7)
@@ -35,39 +39,41 @@ _start:
     adda.l #12, %a7
 
     move.l #cmdtail_copy, %a0
-    clr.l %d0                   /* offset into the command tail */
-  _next_argument:               /* copy a pointer to each argument to the argvals array */
-    cmp.l %d0, %d3
-    beq _call_main
-    addi.l #1, %d4
-    move.l %a0, (%a4)
-    adda.l #4, %a4              /* a4 points to the next argv to write */
-  _next_sp_check:
-    cmpi.b #32, (%a0)
-    bne _notspace
-    clr.b (%a0)
-    adda.l #1, %a0
-    addi.l #1, %d0
-    bra _next_argument
-  _notspace:
-    adda.l #1, %a0
-    addi.l #1, %d0
-    cmp.l %d0, %d3              /* at the end of the string? */
-    beq _call_main
-    bra _next_sp_check
+    clr.b 0(%a0,%d3.l)          /* null-terminate the copy */
 
-  _call_main:
+    /* split the tail at runs of spaces. leading, trailing, and repeated spaces don't create empty arguments. */
+    /* a 127-character tail has at most 64 arguments, so argvals (argv[0] + 64 + NULL) can't overflow. */
+  _skip_spaces:
+    move.b (%a0), %d0
+    beq _args_done
+    cmpi.b #32, %d0
+    bne _arg_start
+    clr.b (%a0)+                /* terminate the previous argument / skip the space */
+    bra _skip_spaces
+  _arg_start:
+    addq.l #1, %d4              /* argc++ */
+    move.l %a0, (%a4)+          /* argv[argc-1] = start of this argument */
+  _arg_scan:
+    addq.l #1, %a0
+    move.b (%a0), %d0
+    beq _args_done
+    cmpi.b #32, %d0
+    bne _arg_scan
+    clr.b (%a0)+                /* terminate this argument */
+    bra _skip_spaces
+  _args_done:
+    clr.l (%a4)                 /* argv[argc] = NULL per the C standard */
+
     move.l %d6, -(%a7)          /* push main()'s 3 arguments on the stack */
     move.l %a5, -(%a7)
     move.l %d4, -(%a7)
     jsr main
     adda.l #12, %a7
-    move.l %d0, %d7             /* save app exit code */
 
-    jsr __libc_fini_array       /* ask the C runtime to shut down */
-
-    move.l %d7, -(%a7)          /* push the exit code */
-    jsr exit_cpm
+    /* returning from main is equivalent to exit(): run atexit handlers and destructors, */
+    /* flush stdio, close files, then exit to cp/m. exit() doesn't return. */
+    move.l %d0, -(%a7)          /* push the exit code */
+    jsr exit
 
 ##################################
 .global _init
@@ -107,7 +113,7 @@ bdos_cpm:
 ##################################
 .data
 .align 4
-argvals: .zero 64 * 4           /* array of pointers to command line arguments */
+argvals: .zero 66 * 4           /* argv[0], up to 64 arguments from a 127-byte tail, and the NULL terminator */
 cmdtail_copy: .zero 128         /* a copy of the command tail because it gets overwritten */
 arg0_value: .zero 4             /* temporary place to store a pointer to the app name for argv[0] */
 
