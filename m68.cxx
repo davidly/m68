@@ -1109,6 +1109,31 @@ int translate_open_flags( int f )
 
 #ifdef _WIN32
 
+int windows_open( const char * path, int flags, int mode )
+{
+    int descriptor = _open( path, flags, mode );
+    if ( descriptor < 0 )
+        return descriptor;
+
+    HANDLE original = (HANDLE) _get_osfhandle( descriptor );
+    if ( FILE_TYPE_DISK != GetFileType( original ) )
+        return descriptor;
+
+    DWORD access = ( flags & O_RDWR ) ? GENERIC_READ | GENERIC_WRITE :
+                   ( flags & O_WRONLY ) ? GENERIC_WRITE : GENERIC_READ;
+    // The CRT opens without FILE_SHARE_DELETE. Reopen the same file with
+    // POSIX-compatible sharing so Fortran can unlink it before closing it.
+    HANDLE shared = ReOpenFile( original, access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0 );
+    if ( INVALID_HANDLE_VALUE == shared )
+        return descriptor;
+
+    _close( descriptor );
+    descriptor = _open_osfhandle( (intptr_t) shared, flags & ( O_APPEND | O_RDWR | O_WRONLY | O_BINARY | O_TEXT | O_NOINHERIT ) );
+    if ( descriptor < 0 )
+        CloseHandle( shared );
+    return descriptor;
+} //windows_open
+
 char * windows_realpath( const char * src, char * dst )
 {
     if ( 0 != _fullpath( dst, src, EMULATOR_MAX_PATH ) )
@@ -3225,7 +3250,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                 if ( is_o_creat_set( original_flags ) )
                     mode = _S_IREAD | _S_IWRITE; // __mc68000__ passes user-related flags that conflict with these flags
 #endif //M68
-                descriptor = _open( pname, flags, mode );
+                descriptor = windows_open( pname, flags, mode );
             }
 #else // !_WIN32
 
@@ -3872,7 +3897,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                     mode = _S_IREAD | _S_IWRITE; // __mc68000__ passes user-related flags that conflict with these flags
 #endif //M68
                 tracer.Trace( "  final name %s, flags %#x, mode %#x\n", pname, flags, mode );
-                descriptor = _open( pname, flags, mode );
+                descriptor = windows_open( pname, flags, mode );
             }
 #else // _WIN32
 
