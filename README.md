@@ -6,7 +6,7 @@ m68 loads binaries into memory then emulates the Motorola 68000 and required sys
 C and C++ programs in the c_tests folder can be built with a 68000 cross compiler on most platforms. I've run buildgcc-8.2.0.sh on Windows 11 running on AMD64 and Ubuntu running 
 on both Arm64 and AMD64 to build the GNU gcc 8.2.0 cross compiler. See [Building GCC for 68000](http://www.aaldert.com/outrun/gcc-auto.html#:~:text=I've%20made%20the%2068000%20cross%20compiler%20build,have%20MinGW/MSYS%20installed%2C%20and%20have%20an%20internet) for details. 
 
-I've been unable to build the gcc 68000 cross compiler on macOS or Raspberry PI 5. I am able to run the 68000 gcc cross-compiler built on Ubutnu for Arm64 on a Raspberry PI 5. 
+On Apple Silicon macOS, `buildgcc-macos.sh` builds a native 68000 cross-compiler; see the setup instructions below. On Raspberry Pi 5, the Linux Arm64 cross-compiler can be used.
 
 I also tested with gcc 13.2.0 built from [https://github.com/haarer/toolchain68k](https://github.com/haarer/toolchain68k) on Windows for AMD64 and Ubuntu for AMD64 and Arm64. It almost certainly works on other platforms as well. The Ubuntu Arm64 cross compiler works on the Raspberr PI 5 as well.
 One thing that doesn't work with 13.2.0 is the test application ttypes.c, which causes gcc to go into an infinite loop. I've used an ifdef to remove the offending lines. Lots of other compilers have no problem with ttypes.c.
@@ -197,3 +197,32 @@ compiler and assembler benchmark performance:
 
 
    
+
+## macOS Apple Silicon cross-compiler
+
+The checked-in builder produces native macOS GCC 8.2.0 and binutils 2.32 tools targeting `m68k-elf`, with newlib 3.1.0 and the C++ runtime. It verifies downloaded archive checksums and applies the Darwin host/page-alignment fixes needed on Apple Silicon. The C test scripts link the project's startup and syscall adapters for m68; this is a newlib toolchain rather than Linux/glibc.
+
+Install Xcode Command Line Tools and the Homebrew prerequisites, then build from the checkout:
+
+```sh
+xcode-select --install # If developer tools are not already installed.
+brew install gcc@14 make gmp mpfr libmpc
+cd ~/github/m68
+JOBS=4 bash buildgcc-macos.sh
+bash mrmac.sh
+bash c_tests/m.sh e 2 8.2.0
+./m68 c_tests/e.elf
+```
+
+The default installation is `$HOME/outrun/8.2.0`. The Bash test scripts discover it automatically on macOS, so a PATH change is unnecessary. `BUILD_DIR` changes the build/download directory (default `gcc-temp-macos`); `PREFIX` changes the installation prefix. When using a custom prefix, set `GCCPATH` to that same prefix when building tests. `CC`/`CXX` can override the native Homebrew GCC 14 used to build the cross-compiler. Keep the build directory to resume completed stages; build logs are in its `logs` folder.
+
+Build all C/C++ and assembly tests at one optimization level, or all five levels, with:
+
+```sh
+bash c_tests/mall.sh 2 8.2.0
+for opt in 0 1 2 3 fast; do
+    bash c_tests/mall.sh "$opt" 8.2.0
+done
+```
+
+The C test outputs are `c_tests/<name>.elf`. `elfto68k` has separate builds and CP/M tests; its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. Historical output comparisons can include host-, compiler-, and timing-dependent differences.
