@@ -180,44 +180,42 @@ def guest_file(cwd, name):
 
 
 def runner_command(root, profile, mode, override=None, emulator_args=()):
-    if override:
-        return [str(Path(override).expanduser().resolve()), *emulator_args]
     name = profile['name']
     if mode == 'native': return []
-    if mode in ('default', name): return [host_executable(root, name), *emulator_args]
+    executable = str(Path(override).expanduser().resolve()) if override else None
+    if mode == 'default': return [executable or host_executable(root, name), *emulator_args]
     aliases = profile.get('aliases', {})
     if mode in aliases:
         alias = aliases[mode]
-        cmd = [host_executable(root, alias['executable']), *alias.get('args', [])]
+        cmd = [executable or host_executable(root, alias['executable']), *alias.get('args', [])]
         if alias.get('guest'):
             cmd.append(str((root / guest_file(root, alias['guest'])).resolve()))
         return cmd + list(emulator_args)
     if mode.endswith('cl') and mode[:-2] in HOST_FOLDERS:
         host = mode[:-2]
-        cmd = runner_command(root, profile, host, emulator_args=emulator_args)
-        cmd[0] = host_executable(sibling(root, host), host + 'cl')
+        cmd = runner_command(root, profile, host, override, emulator_args)
+        if not override: cmd[0] = host_executable(sibling(root, host), host + 'cl')
         return cmd
-    if mode == 'nested':
-        guest = guest_file(root, profile['nested'])
-        cmd = [host_executable(root, name), '-h:' + str(profile.get('heap', 200)), str((root / guest).resolve())]
-    elif mode in HOST_FOLDERS:
-        hostroot = sibling(root, mode)
-        if mode == 'm68':
-            folder = 'x64os' if name == 'x32os' else name
-            candidates = [folder + '/' + name, 'bin/' + name, 'bin/' + name + '-sparc']
-        elif mode == 'sparcos':
-            candidates = ['bin/' + name + '-sparc.elf', 'bin/' + name + '-sparc', 'bin/' + name]
-        elif mode == 'x32os': candidates = ['x32bin/' + name]
-        else: candidates = ['bin/' + name, 'linux/' + name]
-        guest = None
-        for candidate in candidates:
-            try: guest = guest_file(hostroot, candidate); break
-            except FileNotFoundError: pass
-        if guest is None:
-            raise FileNotFoundError('Missing nested emulator; tried ' + ', '.join(str(hostroot / p) for p in candidates))
-        cmd = [host_executable(hostroot, mode), '-h:' + str(profile.get('heap', 200)), str((hostroot / guest).resolve())]
-    else:
-        raise ValueError('Unknown emulator mode: ' + mode)
+    host = name if mode == 'nested' else mode
+    if host not in HOST_FOLDERS: raise ValueError('Unknown emulator mode: ' + mode)
+    hostroot = sibling(root, host)
+    # One canonical filename per inner emulator on each target ISA.
+    folder = 'x32bin' if host == 'x32os' else 'bin'
+    candidates = [folder + '/' + name]
+    # Read old checkouts too, but always prefer the freshly built bin/<inner>.
+    if host == name and profile.get('nested'): candidates.append(profile['nested'])
+    if host == 'm68': candidates.append(('x64os' if name == 'x32os' else name) + '/' + name)
+    elif host == 'sparcos': candidates += ['bin/' + name + '-sparc.elf', 'bin/' + name + '-sparc']
+    elif host != 'x32os': candidates.append('linux/' + name)
+    guest = None
+    for candidate in candidates:
+        try: guest = guest_file(hostroot, candidate); break
+        except FileNotFoundError: pass
+    if guest is None:
+        raise FileNotFoundError('Missing nested emulator; tried ' + ', '.join(str(hostroot / p) for p in candidates)
+                                + '. Build it with tools/build-nested-emulators.py in the rvos checkout.')
+    cmd = [executable or host_executable(hostroot, host), '-h:' + str(profile.get('heap', 200)),
+           str((hostroot / guest).resolve())]
     if name not in ('sparcos', 'm68'): cmd.append('-h:100')
     return cmd + list(emulator_args)
 
@@ -234,14 +232,20 @@ def normalize(text, whitespace='exact', ignore_lines=()):
     return lines
 
 
+def unlink_if_exists(path):
+    # Path.unlink(missing_ok=True) was added after Python 3.7.
+    try: path.unlink()
+    except FileNotFoundError: pass
+
+
 def atomic_write(path, text):
     path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile('w', encoding='utf-8', newline='\n', dir=path.parent, delete=False) as f:
         temporary = Path(f.name)
         try: f.write(text)
-        except BaseException: temporary.unlink(missing_ok=True); raise
+        except BaseException: unlink_if_exists(temporary); raise
     try: temporary.replace(path)
-    finally: temporary.unlink(missing_ok=True)
+    finally: unlink_if_exists(temporary)
 
 
 @contextlib.contextmanager
@@ -317,7 +321,7 @@ class Runner:
         # Legacy compiler build scripts invoke siblings by name. Supply their
         # own directory and an absolute emulator command on both platforms.
         env['PATH'] = str(cwd) + os.pathsep + str(self.root) + os.pathsep + env.get('PATH', '')
-        escaped = subprocess.list2cmdline(self.command) if os.name == 'nt' else shlex.join(self.command)
+        escaped = subprocess.list2cmdline(self.command) if os.name == 'nt' else ' '.join(shlex.quote(arg) for arg in self.command)
         env['_m68runcmd'] = env['_M68runcmd'] = escaped
         for step in case.steps:
             if step.label: result['stdout'] += step.label + '\n'
@@ -329,7 +333,7 @@ class Runner:
                     if step.transcript:
                         # The child owns building/running; Python owns comparison.
                         env['EMULATOR_RUNALL_CHILD'] = '1'
-                        (cwd / step.transcript).unlink(missing_ok=True)
+                        unlink_if_exists(cwd / step.transcript)
                     path = cwd / (step.script + ('.bat' if os.name == 'nt' else '.sh'))
                     if not path.is_file(): raise FileNotFoundError('Missing legacy build script: ' + str(path))
                     cmd = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', str(path)] if os.name == 'nt' else ['bash', str(path)]
@@ -412,7 +416,7 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
         runner.stop()
         for future in pending: future.cancel()
         raise
-    finally: pool.shutdown(wait=True, cancel_futures=True)
+    finally: pool.shutdown(wait=True)
     return results
 
 
@@ -427,6 +431,7 @@ def main(argv=None, root=None):
     config = json.loads((root / 'test_suites.json').read_text())
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', nargs='?', default='default', help='default, native, nested, a host emulator, or a legacy compiler alias')
+    parser.add_argument('--outer', choices=list(HOST_FOLDERS), help='Run this suite through OUTER and its bin/<inner> guest (x32os uses x32bin)')
     parser.add_argument('--variant', choices=list(config['profiles']), default=config['default'])
     parser.add_argument('-j', '--jobs', type=positive, default=min(8, os.cpu_count() or 1))
     parser.add_argument('--timeout', type=float, default=0, help='Seconds per process; 0 preserves unlimited legacy runs')
@@ -441,6 +446,9 @@ def main(argv=None, root=None):
     parser.add_argument('--output-dir', type=Path, help='Write transcripts/reports outside the checkout')
     parser.add_argument('--diff-lines', type=int, default=80, help='Maximum baseline diff lines shown per transcript')
     args = parser.parse_args(argv)
+    if args.outer:
+        if args.mode != 'default': parser.error('Use either a positional mode or --outer, not both')
+        args.mode = args.outer
     if not math.isfinite(args.timeout) or args.timeout < 0 or args.diff_lines < 0: parser.error('Timeout and diff-lines must be nonnegative')
     profile = config['profiles'][args.variant]
     all_cases = make_cases(profile, root)
@@ -497,7 +505,7 @@ def main(argv=None, root=None):
                             print('\n'.join(diff[:args.diff_lines]))
                             if len(diff) > args.diff_lines: print('Full difference: ' + str(destination) + '.diff')
                         else:
-                            Path(str(destination) + '.diff').unlink(missing_ok=True)
+                            unlink_if_exists(Path(str(destination) + '.diff'))
             counts = {status: sum(r['status'] == status for r in results) for status in ['passed', 'failed', 'skipped', 'cancelled']}
             report = {'profile': args.variant, 'mode': args.mode, 'jobs': args.jobs,
                       'seconds': round(time.monotonic() - started, 3), 'counts': counts,

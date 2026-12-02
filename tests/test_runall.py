@@ -184,6 +184,40 @@ print('first')
         (self.root/'other').mkdir()
         self.assertTrue(os.path.samefile(m.sibling(self.root/'other', 'armos'), self.root/'ArmOS'))
 
+    def test_all_outer_inner_pairs_use_canonical_target_binary(self):
+        base = self.root / 'workspace'
+        for name in m.HOST_FOLDERS:
+            folder = base / m.HOST_FOLDERS[name]
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).touch()
+            guest_folder = folder / ('x32bin' if name == 'x32os' else 'bin')
+            guest_folder.mkdir(exist_ok=True)
+            for inner in m.HOST_FOLDERS: (guest_folder / inner).touch()
+        for inner in m.HOST_FOLDERS:
+            root = base / m.HOST_FOLDERS[inner]
+            profile = {'name': inner, 'heap': 240, 'nested': 'old/' + inner}
+            for outer in m.HOST_FOLDERS:
+                with self.subTest(inner=inner, outer=outer):
+                    cmd = m.runner_command(root, profile, outer)
+                    outer_root = base / m.HOST_FOLDERS[outer]
+                    self.assertEqual(Path(cmd[0]), (outer_root / outer).resolve())
+                    folder = 'x32bin' if outer == 'x32os' else 'bin'
+                    self.assertEqual(Path(cmd[2]), (outer_root / folder / inner).resolve())
+                    self.assertEqual(cmd[1], '-h:240')
+            self.assertEqual(m.runner_command(root, profile, 'nested'), m.runner_command(root, profile, inner))
+            self.assertEqual(m.runner_command(root, profile, 'default'), [str((root / inner).resolve())])
+            self.assertEqual(m.runner_command(root, profile, 'native'), [])
+        profile = {'name': 'rvos'}
+        root = base / 'rvos'
+        override = self.root / 'custom outer'
+        cmd = m.runner_command(root, profile, 'armos', str(override), ['-p'])
+        self.assertEqual(cmd[0], str(override.resolve()))
+        self.assertEqual(Path(cmd[2]), (base / 'armos/bin/rvos').resolve())
+        self.assertEqual(cmd[-1], '-p')
+        # Canonical SPARC binary takes precedence over an old suffixed build.
+        (base / 'sparcos/bin/rvos-sparc.elf').touch()
+        self.assertEqual(Path(m.runner_command(root, profile, 'sparcos')[2]), (base / 'sparcos/bin/rvos').resolve())
+
     def test_timestamps_line_endings_and_significant_data(self):
         a = 'Fri 05/08/2026 08:00\r\nvalue -0.0\r\nFri 05/08/2026 08:01\r\n'
         b = '2026-12-01T08:00:00-08:00\nvalue -0.0\n2026-12-01T08:01:00-08:00\n'
