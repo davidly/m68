@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Portable emulator regression runner. Test lists live in test_suites.json.
+
+This file is shared verbatim by the emulator repositories; each checkout is
+self-contained. Shell/batch launchers contain no test or comparison logic.
+"""
+import argparse
+import concurrent.futures
+import contextlib
+import datetime
+import difflib
+import fnmatch
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass, field
+
+OPTS = ['0', '1', '2', '3', 'fast']
+CODEGENS = ['6', '8', 'a', 'd', '3', 'i', 'I', 'm', 'o', 'r', 'x']
+# These programs mutate/read shared fixtures, enumerate directories, change the
+# terminal, or measure elapsed time. Drain the worker pool before running them.
+SERIAL_APPS = set('mysort trw trw2 tmmap tdir fileops ff fopentst trename ba glob lenum tfo tenv sleeptm ttime termiosf unformatted arrays complexmath recursion characters'.split())
+HOST_FOLDERS = {'armos': 'armos', 'rvos': 'rvos', 'm68': 'm68',
+                'sparcos': 'sparcos', 'x64os': 'x64os', 'x32os': 'x64os'}
+
+@dataclass
+class Step:
+    binary: str = ''
+    args: list = field(default_factory=list)
+    label: str = ''
+    stdin: str = ''
+    emulator_args: list = field(default_factory=list)
+    expected: int = 0
+    script: str = ''
+    transcript: str = ''
+
+@dataclass
+class Case:
+    name: str
+    suite: str
+    cwd: str = '.'
+    steps: list = field(default_factory=list)
+    serial: bool = False
+    terminal: bool = False
+    opt: str = ''
+    app: str = ''
+    phase: int = 0
+
+
+def words(value):
+    return value.split() if isinstance(value, str) else list(value)
+
+
+def expected_exit(profile, app, suite):
+    if suite not in ('c', 'assembly'):
+        return 0
+    if app == 'simple': return 1
+    if app == 'tap': return 1202
+    if app == 'hidave' or (app == 'glob' and profile in ('m68', 'sparcos')): return 37
+    if app == 't_setjmp' and profile in ('sparcos', 'x64os', 'x32os'):
+        return 642
+    return 0
+
+
+def make_cases(profile, root):
+    """Expand the declarative ordered segments without OS-specific test lists."""
+    result = []
+    for suite in profile['suites']:
+        sid = suite['id']
+        for segment in suite['segments']:
+            kind = segment['kind']
+            if kind == 'script':
+                result.append(Case(sid + '/runall', sid, suite.get('cwd', '.'),
+                    [Step(script=segment.get('script', 'runall'), transcript=segment['transcript'])],
+                    serial=True, app=sid, phase=segment.get('phase', 0)))
+                continue
+            if kind == 'legacy':
+                for folder in words(segment['folders']):
+                    result.append(Case('legacy/' + folder, sid, folder,
+                        [Step(script='mall', label='compiler test ' + folder), Step(script='runall')],
+                        serial=True, app=folder, phase=segment.get('phase', 0)))
+                continue
+            if kind == 'once':
+                result.append(Case(segment['name'], sid, segment.get('cwd', suite.get('cwd', '.')),
+                    [Step(binary=segment['binary'], args=segment.get('args', []),
+                          label=segment.get('label', ''), stdin=segment.get('stdin', ''),
+                          emulator_args=segment.get('emulator_args', []), expected=segment.get('expected', 0))],
+                    serial=segment.get('serial', True), app=segment['name'], phase=segment.get('phase', 0)))
+                continue
+            apps = words(segment['apps'])
+            for app in apps:
+                if segment.get('if_source') and not (root / segment['if_source'].format(app=app)).is_file():
+                    continue
+                for opt in segment.get('opts', ['']):
+                    compilers = segment.get('compilers', [''])
+                    special = segment.get('special', False)
+                    # A BASIC group owns its unlabelled code-generation output;
+                    # keeping it together preserves historical transcript ordering.
+                    steps = []
+                    for compiler in compilers:
+                        binary = segment['binary'].format(app=app, opt=opt, compiler=compiler)
+                        label = segment['label'].format(app=app, opt=opt, compiler=compiler, binary=binary)
+                        args = [a.format(app=app) for a in segment.get('args', [])]
+                        stdin = segment.get('stdin', '')
+                        extra = []
+                        if special:
+                            if app == 'an': args = ['david', 'lee']; label += ' david lee'
+                            elif app == 'ba': args = ['c_tests/tp.bas']; label += ' c_tests/tp.bas'
+                            elif app == 'ff': args = ['.', 'ff.c']; label = 'test ' + binary + ' . ff.c'
+                            elif app == 'tgets': stdin = 'c_tests/tgets.txt'; label = 'test ' + binary
+                            elif app == 'targs':
+                                args = ['a', 'bb', 'ccc', 'dddd']; label = 'test ' + binary
+                                if profile.get('args_environment'):
+                                    extra = ['-e:solo=iu;group=i-dle']
+                        steps.append(Step(binary, args, label, stdin, extra,
+                                          expected_exit(profile['name'], app, sid)))
+                    if special and app == 'ba':
+                        for codegen in CODEGENS:
+                            for compiler in segment.get('codegen_compilers', compilers):
+                                binary = segment['binary'].format(app=app, opt=opt, compiler=compiler)
+                                steps.append(Step(binary, ['-a:' + codegen, '-x', 'c_tests/tp.bas']))
+                    # Ordinary cases can run independently, including optimizations
+                    # of one app. BASIC/compiler groups remain an exclusive barrier.
+                    if special and app == 'ba':
+                        result.append(Case(sid + '/' + app + '/' + opt, sid, suite.get('cwd', '.'), steps,
+                                           serial=True, app=app, opt=opt, phase=segment.get('phase', 0)))
+                    else:
+                        for index, step in enumerate(steps):
+                            compiler = compilers[index]
+                            name = '/'.join(x for x in [sid, compiler + opt, app] if x)
+                            result.append(Case(name, sid, suite.get('cwd', '.'), [step],
+                                serial=app in SERIAL_APPS or segment.get('serial', False),
+                                terminal=app == 'termiosf', app=app, opt=opt, phase=segment.get('phase', 0)))
+    output_order = {suite: i for i, output in enumerate(profile['outputs']) for suite in output['suites']}
+    result.sort(key=lambda c: (output_order[c.suite], c.phase))
+    names = [c.name for c in result]
+    if len(names) != len(set(names)):
+        raise ValueError('Duplicate test names in test_suites.json')
+    return result
+
+
+def sibling(root, host):
+    folder = HOST_FOLDERS[host]
+    direct = root.parent / folder
+    if direct.is_dir(): return direct
+    for p in root.parent.iterdir():
+        if p.name.lower() == folder and p.is_dir(): return p
+    return direct
+
+
+def host_executable(root, name):
+    candidates = [root / (name + '.exe'), root / name] if os.name == 'nt' else [root / name, root / (name + '.exe')]
+    for p in candidates:
+        if p.is_file(): return str(p.resolve())
+    found = shutil.which(name)
+    if found: return found
+    # Leave a concrete path for actionable missing-emulator diagnostics.
+    return str(candidates[0])
+
+
+def guest_file(cwd, name):
+    p = Path(name)
+    alternatives = [p]
+    if p.suffix == '.elf': alternatives.append(p.with_suffix(''))
+    elif not p.suffix: alternatives.append(Path(str(p) + '.elf'))
+    for candidate in alternatives:
+        if (cwd / candidate).is_file(): return candidate.as_posix()
+    raise FileNotFoundError('Missing test binary: ' + str(cwd / p))
+
+
+def runner_command(root, profile, mode, override=None, emulator_args=()):
+    if override:
+        return [str(Path(override).expanduser().resolve()), *emulator_args]
+    name = profile['name']
+    if mode == 'native': return []
+    if mode in ('default', name): return [host_executable(root, name), *emulator_args]
+    aliases = profile.get('aliases', {})
+    if mode in aliases:
+        alias = aliases[mode]
+        cmd = [host_executable(root, alias['executable']), *alias.get('args', [])]
+        if alias.get('guest'):
+            cmd.append(str((root / guest_file(root, alias['guest'])).resolve()))
+        return cmd + list(emulator_args)
+    if mode.endswith('cl') and mode[:-2] in HOST_FOLDERS:
+        host = mode[:-2]
+        cmd = runner_command(root, profile, host, emulator_args=emulator_args)
+        cmd[0] = host_executable(sibling(root, host), host + 'cl')
+        return cmd
+    if mode == 'nested':
+        guest = guest_file(root, profile['nested'])
+        cmd = [host_executable(root, name), '-h:' + str(profile.get('heap', 200)), str((root / guest).resolve())]
+    elif mode in HOST_FOLDERS:
+        hostroot = sibling(root, mode)
+        if mode == 'm68':
+            folder = 'x64os' if name == 'x32os' else name
+            candidates = [folder + '/' + name, 'bin/' + name, 'bin/' + name + '-sparc']
+        elif mode == 'sparcos':
+            candidates = ['bin/' + name + '-sparc.elf', 'bin/' + name + '-sparc', 'bin/' + name]
+        elif mode == 'x32os': candidates = ['x32bin/' + name]
+        else: candidates = ['bin/' + name, 'linux/' + name]
+        guest = None
+        for candidate in candidates:
+            try: guest = guest_file(hostroot, candidate); break
+            except FileNotFoundError: pass
+        if guest is None:
+            raise FileNotFoundError('Missing nested emulator; tried ' + ', '.join(str(hostroot / p) for p in candidates))
+        cmd = [host_executable(hostroot, mode), '-h:' + str(profile.get('heap', 200)), str((hostroot / guest).resolve())]
+    else:
+        raise ValueError('Unknown emulator mode: ' + mode)
+    if name not in ('sparcos', 'm68'): cmd.append('-h:100')
+    return cmd + list(emulator_args)
+
+
+def normalize(text, whitespace='exact', ignore_lines=()):
+    lines = text.replace('\r\n', '\n').splitlines()
+    # Only boundary timestamps are metadata. Embedded program output stays intact.
+    is_date = lambda s: bool(re.match(r'^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b|^\d{4}-\d\d-\d\d[T ]', s))
+    if lines and is_date(lines[0]): lines.pop(0)
+    if lines and is_date(lines[-1]): lines.pop()
+    if ignore_lines: lines = [s for s in lines if not any(re.fullmatch(pattern, s) for pattern in ignore_lines)]
+    if whitespace == 'all': lines = [''.join(s.split()) for s in lines]
+    elif whitespace == 'collapse': lines = [' '.join(s.split()) for s in lines]
+    return lines
+
+
+def atomic_write(path, text):
+    path = Path(path); path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', encoding='utf-8', newline='\n', dir=path.parent, delete=False) as f:
+        temporary = Path(f.name)
+        try: f.write(text)
+        except BaseException: temporary.unlink(missing_ok=True); raise
+    try: temporary.replace(path)
+    finally: temporary.unlink(missing_ok=True)
+
+
+@contextlib.contextmanager
+def checkout_lock(root):
+    digest = hashlib.sha256(str(root.resolve()).encode()).hexdigest()[:20]
+    path = Path(tempfile.gettempdir()) / ('emulator-runall-' + digest + '.lock')
+    try: path.mkdir()
+    except FileExistsError:
+        raise RuntimeError('Another test run owns ' + str(path) + '; remove it only if that run has stopped.')
+    try:
+        (path / 'pid').write_text(str(os.getpid()))
+        yield
+    finally: shutil.rmtree(path)
+
+
+@contextlib.contextmanager
+def preserve_terminal():
+    if os.name == 'nt':
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        kernel.GetStdHandle.argtypes = [ctypes.c_uint32]
+        kernel.GetStdHandle.restype = ctypes.c_void_p
+        kernel.GetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint)]
+        kernel.SetConsoleMode.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        saved = []
+        for standard in (-10, -11):
+            handle = kernel.GetStdHandle(standard & 0xffffffff)
+            mode = ctypes.c_uint()
+            if kernel.GetConsoleMode(handle, ctypes.byref(mode)): saved.append((handle, mode.value))
+        try: yield
+        finally:
+            for handle, mode in saved: kernel.SetConsoleMode(handle, mode)
+    else:
+        import termios
+        attrs = termios.tcgetattr(sys.stdin.fileno())
+        try: yield
+        finally: termios.tcsetattr(sys.stdin.fileno(), termios.TCSANOW, attrs)
+
+
+class Runner:
+    def __init__(self, root, command, args):
+        self.root, self.command, self.args = root, command, args
+        self.stopped = threading.Event()
+        self.lock = threading.Lock()
+        self.processes = set()
+
+    @staticmethod
+    def kill_tree(p):
+        if os.name == 'nt':
+            try:
+                subprocess.run(['taskkill', '/PID', str(p.pid), '/T', '/F'],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                if p.poll() is None: p.kill()
+            except (OSError, subprocess.TimeoutExpired): p.kill()
+        else:
+            try: os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+
+    def stop(self):
+        self.stopped.set()
+        with self.lock:
+            for p in list(self.processes): self.kill_tree(p)
+
+    def run(self, case):
+        start = time.monotonic()
+        result = {'name': case.name, 'suite': case.suite, 'status': 'passed', 'steps': [], 'stdout': '', 'stderr': ''}
+        if self.stopped.is_set(): result['status'] = 'cancelled'; return result
+        if case.terminal and not sys.stdin.isatty():
+            result.update(status='skipped', reason='Requires an interactive terminal')
+            return result
+        cwd = (self.root / case.cwd).resolve()
+        env = dict(os.environ)
+        # Legacy compiler build scripts invoke siblings by name. Supply their
+        # own directory and an absolute emulator command on both platforms.
+        env['PATH'] = str(cwd) + os.pathsep + str(self.root) + os.pathsep + env.get('PATH', '')
+        escaped = subprocess.list2cmdline(self.command) if os.name == 'nt' else shlex.join(self.command)
+        env['_m68runcmd'] = env['_M68runcmd'] = escaped
+        for step in case.steps:
+            if step.label: result['stdout'] += step.label + '\n'
+            record = {'expected_exit': step.expected}
+            result['steps'].append(record)
+            try:
+                if self.stopped.is_set(): result['status'] = 'cancelled'; break
+                if step.script:
+                    if step.transcript:
+                        # The child owns building/running; Python owns comparison.
+                        env['EMULATOR_RUNALL_CHILD'] = '1'
+                        (cwd / step.transcript).unlink(missing_ok=True)
+                    path = cwd / (step.script + ('.bat' if os.name == 'nt' else '.sh'))
+                    if not path.is_file(): raise FileNotFoundError('Missing legacy build script: ' + str(path))
+                    cmd = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', str(path)] if os.name == 'nt' else ['bash', str(path)]
+                else:
+                    binary = guest_file(cwd, step.binary)
+                    cmd = [*self.command, *step.emulator_args, binary, *step.args]
+                    if not self.command:
+                        cmd[0] = str((cwd / binary).resolve())
+                record['command'] = cmd
+                data = (cwd / step.stdin).read_bytes() if step.stdin else None
+                popen = dict(cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             stdin=None if case.terminal else subprocess.PIPE)
+                if os.name == 'nt': popen['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP
+                else: popen['start_new_session'] = True
+                with self.lock:
+                    if self.stopped.is_set(): result['status'] = 'cancelled'; break
+                    p = subprocess.Popen(cmd, **popen)
+                    self.processes.add(p)
+                try:
+                    try: out, err = p.communicate(input=data, timeout=self.args.timeout or None)
+                    except subprocess.TimeoutExpired:
+                        self.kill_tree(p); out, err = p.communicate()
+                        result.update(status='failed', reason='Timed out after %g seconds' % self.args.timeout)
+                finally:
+                    with self.lock: self.processes.discard(p)
+                record['exit'] = p.returncode
+                if not step.transcript:
+                    result['stdout'] += out.decode('utf-8', errors='replace').replace('\r\n', '\n')
+                else:
+                    result['stderr'] += out.decode('utf-8', errors='replace')
+                result['stderr'] += err.decode('utf-8', errors='replace').replace('\r\n', '\n')
+                if step.transcript:
+                    transcript = (cwd / step.transcript).read_text(encoding='utf-8', errors='replace')
+                    result['stdout'] += '\n'.join(normalize(transcript)) + '\n'
+                    record['transcript'] = str(cwd / step.transcript)
+                allowed = {step.expected, step.expected & 255}
+                if p.returncode not in allowed or p.returncode < 0:
+                    result.update(status='failed', reason=result.get('reason', 'Unexpected exit status'))
+                if 'hard termination!!!' in (result['stdout'] + result['stderr']).lower():
+                    result.update(status='failed', reason='Emulator hard termination')
+            except (OSError, ValueError) as e:
+                # Missing tests are errors unless explicitly requested otherwise;
+                # missing emulators, scripts, and fixtures always remain errors.
+                missing_binary = isinstance(e, FileNotFoundError) and str(e).startswith('Missing test binary:')
+                result.update(status='skipped' if missing_binary and self.args.skip_missing else 'failed', reason=str(e))
+                break
+        result['seconds'] = round(time.monotonic() - start, 6)
+        return result
+
+
+def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
+    """Parallel batches separated by exclusive barriers, with ordered results."""
+    results = []
+    total = len(cases) if progress_total is None else progress_total
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
+    pending = []
+    def completed(result):
+        count = progress_offset + len(results)
+        if count % 25 == 0 or len(results) == len(cases):
+            print('%d/%d finished' % (count, total), flush=True)
+    def drain():
+        for future in pending:
+            result = future.result()
+            results.append(result)
+            completed(result)
+            if result['status'] != 'passed': print(result['status'].upper() + ' ' + result['name'] + ': ' + result.get('reason', ''), flush=True)
+        pending.clear()
+    try:
+        for case in cases:
+            if case.serial or case.terminal:
+                drain()
+                manager = preserve_terminal() if case.terminal and sys.stdin.isatty() else contextlib.nullcontext()
+                with manager: result = runner.run(case)
+                results.append(result)
+                completed(result)
+                if result['status'] != 'passed': print(result['status'].upper() + ' ' + result['name'] + ': ' + result.get('reason', ''), flush=True)
+            else: pending.append(pool.submit(runner.run, case))
+        drain()
+    except BaseException:
+        runner.stop()
+        for future in pending: future.cancel()
+        raise
+    finally: pool.shutdown(wait=True, cancel_futures=True)
+    return results
+
+
+def positive(value):
+    n = int(value)
+    if n < 1: raise argparse.ArgumentTypeError('Must be at least 1')
+    return n
+
+
+def main(argv=None, root=None):
+    root = Path(root or Path(__file__).resolve().parent).resolve()
+    config = json.loads((root / 'test_suites.json').read_text())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('mode', nargs='?', default='default', help='default, native, nested, a host emulator, or a legacy compiler alias')
+    parser.add_argument('--variant', choices=list(config['profiles']), default=config['default'])
+    parser.add_argument('-j', '--jobs', type=positive, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('--timeout', type=float, default=0, help='Seconds per process; 0 preserves unlimited legacy runs')
+    parser.add_argument('--suite', action='append', help='Select a suite (repeatable); --list shows available tests')
+    parser.add_argument('--only', action='append', help='App name or test-name glob (repeatable)')
+    parser.add_argument('--opt', action='append', choices=OPTS)
+    parser.add_argument('--no-compare', action='store_true', help='Check execution only, without historical text baselines')
+    parser.add_argument('--skip-missing', action='store_true', help='Explicitly report missing test binaries as skipped')
+    parser.add_argument('--list', action='store_true', help='List tests and exclusive barriers without executing')
+    parser.add_argument('--emulator', help='Override the host executable path')
+    parser.add_argument('--emulator-arg', action='append', default=[], help='Extra emulator argument; use --emulator-arg=-h:200')
+    parser.add_argument('--output-dir', type=Path, help='Write transcripts/reports outside the checkout')
+    parser.add_argument('--diff-lines', type=int, default=80, help='Maximum baseline diff lines shown per transcript')
+    args = parser.parse_args(argv)
+    if not math.isfinite(args.timeout) or args.timeout < 0 or args.diff_lines < 0: parser.error('Timeout and diff-lines must be nonnegative')
+    profile = config['profiles'][args.variant]
+    all_cases = make_cases(profile, root)
+    cases = all_cases
+    suite_names = {s['id'] for s in profile['suites']}
+    if args.suite and set(args.suite) - suite_names:
+        parser.error('Unknown suite; available: ' + ', '.join(sorted(suite_names)))
+    cases = [c for c in cases if (not args.suite or c.suite in args.suite)
+             and (not args.only or any(fnmatch.fnmatchcase(c.name, x) or fnmatch.fnmatchcase(c.app, x) for x in args.only))
+             and (not args.opt or c.opt in args.opt)]
+    if not cases: parser.error('No tests selected')
+    if args.list:
+        for c in cases: print(c.name + (' [exclusive]' if c.serial else '') + (' [terminal]' if c.terminal else ''))
+        return 0
+    filtered = bool(args.only or args.opt)
+    compare = not args.no_compare and not filtered
+    if filtered and not args.no_compare: print('Filtered run: historical full-suite comparison disabled.')
+    try: command = runner_command(root, profile, args.mode, args.emulator, args.emulator_arg)
+    except (ValueError, FileNotFoundError) as e: parser.error(str(e))
+    output_root = (args.output_dir or root).resolve()
+    results, comparisons = [], []
+    started = time.monotonic()
+    print('%s: %d tests, %d workers, mode %s' % (args.variant, len(cases), args.jobs, args.mode), flush=True)
+    try:
+        with checkout_lock(root):
+            runner = Runner(root, command, args)
+            for output in profile['outputs']:
+                chosen = [c for c in cases if c.suite in output['suites']]
+                if not chosen: continue
+                stamp = datetime.datetime.now().astimezone().isoformat()
+                group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases))
+                results.extend(group)
+                transcript = stamp + '\n' + ''.join(r['stdout'] for r in group) + datetime.datetime.now().astimezone().isoformat() + '\n'
+                destination = output_root / output['path']
+                atomic_write(destination, transcript)
+                errors = ''.join('=== ' + r['name'] + ' ===\n' + r['stderr'] for r in group if r['stderr'])
+                atomic_write(Path(str(destination) + '.stderr'), errors)
+                full_names = {c.name for c in all_cases if c.suite in output['suites']}
+                complete = {c.name for c in chosen} == full_names
+                if not args.no_compare and not complete and not filtered:
+                    print('Partial transcript: full-baseline comparison disabled for ' + output['path'])
+                if compare and complete:
+                    baseline = root / output['baseline']
+                    if not baseline.is_file():
+                        comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': 'Missing baseline'})
+                        print('Missing baseline: ' + str(baseline))
+                    else:
+                        expected = normalize(baseline.read_text(encoding='utf-8', errors='replace'), output.get('whitespace', 'exact'), output.get('ignore_lines', []))
+                        actual = normalize(transcript, output.get('whitespace', 'exact'), output.get('ignore_lines', []))
+                        diff = list(difflib.unified_diff(expected, actual, fromfile=str(baseline), tofile=str(destination), lineterm=''))
+                        comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff)})
+                        if diff:
+                            atomic_write(Path(str(destination) + '.diff'), '\n'.join(diff) + '\n')
+                            print('\n'.join(diff[:args.diff_lines]))
+                            if len(diff) > args.diff_lines: print('Full difference: ' + str(destination) + '.diff')
+                        else:
+                            Path(str(destination) + '.diff').unlink(missing_ok=True)
+            counts = {status: sum(r['status'] == status for r in results) for status in ['passed', 'failed', 'skipped', 'cancelled']}
+            report = {'profile': args.variant, 'mode': args.mode, 'jobs': args.jobs,
+                      'seconds': round(time.monotonic() - started, 3), 'counts': counts,
+                      'comparisons': comparisons, 'results': [{k: v for k, v in r.items() if k not in ('stdout', 'stderr')} for r in results]}
+            report_path = output_root / profile.get('report', 'runall_results.json')
+            atomic_write(report_path, json.dumps(report, indent=2) + '\n')
+            print('%s: %d passed, %d failed, %d skipped; %.2fs; %s' %
+                  (args.variant, counts['passed'], counts['failed'], counts['skipped'], report['seconds'], report_path))
+            return int(bool(counts['failed'] or counts['cancelled'] or any(not c['matched'] for c in comparisons)))
+    except KeyboardInterrupt:
+        print('Interrupted; stopped child process groups.', file=sys.stderr)
+        return 130
+    except (RuntimeError, OSError) as e:
+        print(str(e), file=sys.stderr)
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main())

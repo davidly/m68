@@ -112,6 +112,7 @@ main:
     jsr printf
     adda #8, %a7
 
+    moveq #0, %d0                 | return success, not printf character count
     rts
 
 buffer:

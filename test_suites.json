@@ -1,0 +1,398 @@
+{
+  "default": "m68",
+  "profiles": {
+    "m68": {
+      "name": "m68",
+      "suites": [
+        {
+          "id": "assembly",
+          "segments": [
+            {
+              "kind": "matrix",
+              "apps": "sieve e ttt tm ts tpi tmuldiv tstr mm tprintf tshift",
+              "compilers": [
+                ""
+              ],
+              "opts": [
+                ""
+              ],
+              "binary": "hexapps/{app}.hex",
+              "label": "test {app}.hex",
+              "phase": 0
+            }
+          ]
+        },
+        {
+          "id": "c",
+          "segments": [
+            {
+              "kind": "matrix",
+              "apps": "hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao tcmp ttypes tarray trw trw2 terrno mm_old ttime fileops tpi t_setjmp td tf tap tphi mm ts glob nantst pis tfo sleeptm nqueens nq1d tdir fopentst lenum tex trename tmmap termiosf tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh taux",
+              "compilers": [
+                ""
+              ],
+              "opts": [
+                ""
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}.elf",
+              "label": "test {app}",
+              "special": false,
+              "phase": 1
+            },
+            {
+              "kind": "once",
+              "name": "an",
+              "binary": "c_tests/an.elf",
+              "args": [
+                "-t",
+                "david",
+                "lee"
+              ],
+              "label": "test an -t david lee",
+              "cwd": ".",
+              "phase": 3
+            },
+            {
+              "kind": "once",
+              "name": "ba",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-q",
+                "c_tests/tp.bas"
+              ],
+              "label": "test ba tp.bas",
+              "cwd": ".",
+              "phase": 3
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-6",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:6",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-8",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:8",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-a",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:a",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-d",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:d",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-3",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:3",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-i",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:i",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-I",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:I",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-m",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:m",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-o",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:o",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-r",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:r",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "ba-codegen-x",
+              "binary": "c_tests/ba.elf",
+              "args": [
+                "-a:x",
+                "-q",
+                "-x",
+                "c_tests/tp.bas"
+              ],
+              "label": "",
+              "cwd": ".",
+              "phase": 5
+            },
+            {
+              "kind": "once",
+              "name": "tgets",
+              "binary": "c_tests/tgets.elf",
+              "args": [],
+              "label": "running tgets with redirected stdin",
+              "cwd": ".",
+              "stdin": "tgets.txt",
+              "phase": 6
+            },
+            {
+              "kind": "once",
+              "name": "ff",
+              "binary": "c_tests/ff.elf",
+              "args": [
+                ".",
+                "ff.c"
+              ],
+              "label": "test ff . ff.c",
+              "cwd": ".",
+              "phase": 6
+            },
+            {
+              "kind": "once",
+              "name": "targs-extra",
+              "binary": "c_tests/targs.elf",
+              "args": [
+                "a",
+                "bb",
+                "ccc",
+                "dddd"
+              ],
+              "label": "test targs a bb ccc dddd",
+              "cwd": ".",
+              "phase": 6
+            }
+          ]
+        },
+        {
+          "id": "legacy",
+          "segments": [
+            {
+              "kind": "legacy",
+              "folders": "cpm mtpascal cb68 cpmcv11 cpmcv12 svspas svsfor forth83",
+              "phase": 2
+            }
+          ]
+        },
+        {
+          "id": "recursive",
+          "segments": [
+            {
+              "kind": "once",
+              "name": "nested-elf",
+              "binary": "c_tests/m68",
+              "args": [
+                "c_tests/ttt.elf",
+                "1"
+              ],
+              "label": "test m68 ttt.elf 1",
+              "cwd": ".",
+              "emulator_args": [
+                "-h:120"
+              ],
+              "phase": 4
+            },
+            {
+              "kind": "once",
+              "name": "nested-cpm",
+              "binary": "c_tests/m68",
+              "args": [
+                "cpm/TTT.68K",
+                "1"
+              ],
+              "label": "test m68 ttt.68k 1",
+              "cwd": ".",
+              "emulator_args": [
+                "-h:120"
+              ],
+              "phase": 4
+            },
+            {
+              "kind": "once",
+              "name": "com",
+              "binary": "COM.68K",
+              "args": [
+                "MBASIC.COM",
+                "HELLO.BAS"
+              ],
+              "label": "test com cp/m 2.2 emulator",
+              "cwd": "com",
+              "emulator_args": [
+                "-h:1"
+              ],
+              "phase": 4
+            }
+          ]
+        },
+        {
+          "id": "elfto68k",
+          "cwd": "elfto68k",
+          "segments": [
+            {
+              "kind": "script",
+              "script": "runall",
+              "transcript": "test_elfto68k.txt"
+            }
+          ]
+        },
+        {
+          "id": "aztec",
+          "cwd": "aztec68k/tests",
+          "segments": [
+            {
+              "kind": "script",
+              "script": "runall",
+              "transcript": "test_aztec.txt"
+            }
+          ]
+        },
+        {
+          "id": "aztec52",
+          "cwd": "aztec68k_5.2a/tests",
+          "segments": [
+            {
+              "kind": "script",
+              "script": "runall",
+              "transcript": "test_aztec.txt"
+            }
+          ]
+        }
+      ],
+      "outputs": [
+        {
+          "path": "test_m68.txt",
+          "baseline": "baseline_test_m68.txt",
+          "suites": [
+            "assembly",
+            "c",
+            "legacy",
+            "recursive"
+          ],
+          "whitespace": "all"
+        },
+        {
+          "path": "elfto68k/test_elfto68k.txt",
+          "baseline": "elfto68k/baseline_test_elfto68k.txt",
+          "suites": [
+            "elfto68k"
+          ],
+          "whitespace": "all",
+          "ignore_lines": [
+            "elfto68k\\.cxx\\s*",
+            "[0-9,]+ ms for [0-9]+ iterations\\s*"
+          ]
+        },
+        {
+          "path": "aztec68k/tests/test_aztec.txt",
+          "baseline": "aztec68k/tests/baseline_test_aztec.txt",
+          "suites": [
+            "aztec"
+          ],
+          "whitespace": "all"
+        },
+        {
+          "path": "aztec68k_5.2a/tests/test_aztec.txt",
+          "baseline": "aztec68k_5.2a/tests/baseline_test_aztec.txt",
+          "suites": [
+            "aztec52"
+          ],
+          "whitespace": "all"
+        }
+      ],
+      "nested": "c_tests/m68",
+      "heap": 180
+    }
+  }
+}

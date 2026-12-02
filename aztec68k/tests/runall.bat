@@ -2,6 +2,7 @@
 setlocal
 
 set _runcmd=..\..\m68
+if defined _m68runcmd set "_runcmd=%_m68runcmd%"
 
 set outputfile=test_aztec.txt
 echo %date% %time% >%outputfile%
@@ -39,6 +40,7 @@ set _flist=TPHI TAP TMULDIV PIS MANDLE TS TF
 ))
 
 echo %date% %time% >>%outputfile%
+if "%EMULATOR_RUNALL_CHILD%"=="1" exit /b 0
 dos2unix %outputfile%
 diff -b baseline_%outputfile% %outputfile%
 

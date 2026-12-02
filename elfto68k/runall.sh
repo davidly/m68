@@ -150,5 +150,6 @@ comparison_output() {
         -e '/^elfto68k\.cxx[[:space:]]*$/d' \
         -e '/^[0-9,]+ ms for [0-9]+ iterations[[:space:]]*$/d' "$1"
 }
-diff --ignore-all-space <(comparison_output "baseline_$outputfile") <(comparison_output "$outputfile")
-
+if [ "${EMULATOR_RUNALL_CHILD:-}" != "1" ]; then
+    diff --ignore-all-space <(comparison_output "baseline_$outputfile") <(comparison_output "$outputfile")
+fi

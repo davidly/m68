@@ -7257,12 +7257,12 @@ bool load_cpm68k( const char * acApp, const char * acAppArgs )
     BasePageCPM * pbasepage = (BasePageCPM *) ( memory.data() + base_page );
     g_execution_address = text_base;
     g_top_of_stack = (REG_TYPE) g_bottom_of_stack + g_stack_commit;
-    pbasepage->reserved[ 1 ] = 0x22; // move.l d0, d1.  return code. at at offset 0x26 in the base page (not a cp/m standard)
-    pbasepage->reserved[ 2 ] = 0x00;
-    pbasepage->reserved[ 3 ] = 0x70; // moveq #93, d0   linux exit function
-    pbasepage->reserved[ 4 ] = 0x5d;
-    pbasepage->reserved[ 5 ] = 0x4e; // trap 0          invoke linux syscall to exit the app
-    pbasepage->reserved[ 6 ] = 0x40;
+    // Returning from a CP/M program is equivalent to BDOS System Reset.
+    // D0/D1 do not carry a return code; BDOS 108 can set one explicitly.
+    pbasepage->reserved[ 1 ] = 0x42; // clr.w d0, at offset 0x26 in the base page
+    pbasepage->reserved[ 2 ] = 0x40;
+    pbasepage->reserved[ 3 ] = 0x4e; // trap #2: BDOS function 0
+    pbasepage->reserved[ 4 ] = 0x42;
 
     // per the cp/m 68k spec there must be two 32-bit values at the top of the stack for base address and return location at app completion
     g_top_of_stack -= 8;
@@ -7833,7 +7833,8 @@ void emulator_invoke_68k_trap3( m68000 & cpu ) // bios
         {
             g_terminate = true;
             cpu.end_emulation();
-            g_exit_code = (int) ACCESS_REG( REG_ARG0 ); // not part of the cp/m 68k spec but it seems handy
+            // CP/M reset/boot has no exit-code argument. Preserve an explicit
+            // BDOS 108 return code (or the initial zero), not stale D1 contents.
             tracer.Trace( "  emulated app exit code %d\n", g_exit_code );
             break;
         }
@@ -7927,7 +7928,8 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         {
             g_terminate = true;
             cpu.end_emulation();
-            g_exit_code = (int) ACCESS_REG( REG_ARG0 ); // not part of the cp/m 68k spec but it seems handy
+            // CP/M reset/boot has no exit-code argument. Preserve an explicit
+            // BDOS 108 return code (or the initial zero), not stale D1 contents.
             tracer.Trace( "  emulated app exit code %d\n", g_exit_code );
             break;
         }

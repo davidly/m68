@@ -126,6 +126,7 @@ del fnmatch.c 2>nul
 del ff.68k 2>nul
 
 echo %date% %time% >>%outputfile%
+if "%EMULATOR_RUNALL_CHILD%"=="1" exit /b 0
 dos2unix -f %outputfile%
 diff -b baseline_%outputfile% %outputfile%
 

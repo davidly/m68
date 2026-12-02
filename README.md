@@ -226,3 +226,104 @@ done
 ```
 
 The C test outputs are `c_tests/<name>.elf`. `elfto68k` has separate builds and CP/M tests; its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. Historical output comparisons can include host-, compiler-, and timing-dependent differences.
+
+
+## Parallel regression tests
+
+Python 3.9 or newer runs the regression tests on macOS, Linux, and Windows.
+Build the emulator and guest test binaries first using the instructions above.
+From the repository root:
+
+```sh
+python3 runall.py -j 4
+python3 runall.py --only nantst --opt fast -j 4
+python3 runall.py --suite c --no-compare -j 4
+python3 runall.py --list
+```
+
+On Windows use `py -3 runall.py` (or `python runall.py`). Existing `runall.sh`
+and `runall.bat` commands are thin launchers and forward their arguments.
+Python owns the test lists, scheduling, output collection, and baseline comparison;
+there is no separate shell/batch test list. `test_suites.json` defines this
+repository's suites. The identical `runall.py` engine is vendored in each emulator
+repository so normal testing needs no sibling checkout or Python packages.
+
+The default worker count is the smaller of eight and the CPU count. Output is
+collected in the original test order, regardless of completion order. Tests that
+write shared fixtures, enumerate directories, use the terminal, or measure time
+run exclusively between parallel batches. Interactive terminal tests are reported
+as skipped when standard input is not a terminal. A checkout lock prevents two
+runners from modifying the same fixtures simultaneously.
+
+The original transcript filenames and baselines are retained. Each transcript
+also has a `.stderr` companion, and mismatches produce a `.diff`. A JSON results
+report records test status, commands, exit codes, and duration. Date headers and
+line endings are normalized for comparison; program output differences remain
+failures. `--output-dir PATH` places reports outside the checkout. A nonzero
+runner exit status indicates execution failures or baseline differences.
+
+`--only` accepts an application name or test-name glob (quote globs in the shell).
+`--opt` selects optimization levels; both options disable full-suite baseline
+comparison because they produce partial transcripts. Repeat `--suite` to select
+multiple suites; use `--list` to inspect their tests. `--no-compare` checks execution
+without comparing historical output. Missing binaries fail by default;
+`--skip-missing` explicitly reports them as skipped. `--timeout SECONDS` limits
+each process and kills its process tree on expiry; the default is unlimited.
+
+The positional emulator selection is retained, for example `python3 runall.py nested`
+or `python3 runall.py rvos` where supported by the built guest emulators. `native`
+executes test binaries directly on a compatible host. `--emulator PATH` overrides
+the executable, and repeatable `--emulator-arg=-h:200` supplies arguments.
+
+Runner scheduling, ordering, fixtures, failure handling, and timeout behavior can
+be checked without building guest programs:
+
+```sh
+python3 -m unittest discover -s tests -p test_runall.py
+```
+
+The legacy compiler suites (such as CP/M and Pascal) remain exclusive jobs that
+invoke their existing platform-specific build/run scripts. Those subordinate
+scripts retain their existing compiler and utility dependencies; the Python
+runner consolidates the emulator-level orchestration, not those build systems.
+
+
+### CP/M process completion
+
+CP/M BDOS System Reset, BIOS cold/warm boot, and return through the loader's
+initial return address complete successfully without interpreting scratch D0/D1
+registers as exit codes. They preserve a return code explicitly set through the
+existing BDOS 108 extension. Linux-style exit syscalls still use their explicit
+exit argument. After building m68, run the shutdown regression tests with
+`python3 -m unittest discover -s tests -p test_cpm_exit.py`.
+
+
+### Converted ELF and historical Aztec regression suites
+
+The overall Python runner includes `elfto68k/runall.sh`,
+`aztec68k/tests/runall.sh`, and `aztec68k_5.2a/tests/runall.sh` (their `.bat`
+counterparts on Windows). Each is an exclusive build-and-test job, in addition
+to the existing legacy compiler suites. To run just these additions:
+
+```sh
+python3 runall.py --suite elfto68k --suite aztec --suite aztec52
+```
+
+They use their original working directories, build tools, input fixtures, and
+baseline transcripts. elfto68k needs the m68k-elf cross-compiler; the Aztec tests
+need `ntvdm` on `PATH` for the DOS compiler tools and a host C++ compiler for
+`symto68k`. The selected emulator command is passed through to the child scripts.
+They may take longer than the prebuilt C tests because they rebuild their guest
+programs and support libraries. `--timeout` applies to each complete child suite.
+
+Python owns their baseline comparisons when called through the overall runner,
+so `--no-compare` applies to these suites too. Reports retain the original paths:
+`elfto68k/test_elfto68k.txt`, `aztec68k/tests/test_aztec.txt`, and
+`aztec68k_5.2a/tests/test_aztec.txt`. `--output-dir` puts collected reports elsewhere;
+the child build scripts still create their normal artifacts in their directories.
+Running a child script directly retains its standalone comparison behavior.
+
+
+The two Aztec baselines contain historical `Date:` / `Time:` output and an MSVC
+`symto68k.cxx` build banner; those differences remain visible during comparison. Use `--no-compare` to validate execution separately, as with the
+original suites' variable timing and date output.

@@ -1,7 +1,7 @@
 #!/bin/bash
 #set -x
 
-_runcmd=../../m68
+_runcmd="${_m68runcmd:-../../m68}"
 
 outputfile="test_aztec.txt"
 date_time=$(date)
@@ -39,4 +39,6 @@ done
 
 date_time=$(date)
 echo "$date_time" >>$outputfile
-diff --ignore-all-space baseline_$outputfile $outputfile
+if [ "${EMULATOR_RUNALL_CHILD:-}" != "1" ]; then
+    diff --ignore-all-space baseline_$outputfile $outputfile
+fi
