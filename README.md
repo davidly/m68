@@ -362,3 +362,19 @@ outer executable while retaining automatic inner-binary selection. Legacy
 suffixed binary locations are fallback options; canonical `bin` builds win.
 For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 `x64os/x32bin/<inner-emulator>`.
+
+## Local m68000 cross-compilers on WSL and Windows
+
+The GCC 8.2.0/newlib 3.1.0 toolchain is installed locally as
+`gcc-8.2.0-linux` on WSL and `gcc-8.2.0` on Windows. Both target
+`m68k-elf` with `-mcpu=68000`, matching the custom startup code and
+`newlib68.c` syscall layer in `c_tests`. The Windows compiler executables
+run directly in cmd.exe and include their host DLL dependencies.
+
+Run `./mall.sh` or `mall.bat` from `c_tests` to build the test cases and
+nested emulator. The optional first argument selects the optimization
+level (default 2); the optional second selects the installed GCC version
+(default 8.2.0). On Linux, `GCCPATH` can override the installation prefix.
+The root `runall.sh` / `runall.bat` use the Python runner; `--suite c`
+selects these compiled tests, and `--no-compare` validates execution
+without comparing historical output.

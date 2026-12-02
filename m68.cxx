@@ -3060,7 +3060,14 @@ void emulator_invoke_svc( CPUClass & cpu )
             tracer.Trace( "  syscall command SYS_clone3, flags %#llx\n", pflags ? *pflags : 0 );
 
 #ifdef _WIN32
-            assert( false );
+            // Let newer libc fall back to clone(), whose unsupported-thread
+            // error is already handled by callers such as pthread_create().
+            // Use the guest's ENOSYS value: the Windows CRT uses another value.
+#ifdef SPARCOS
+            errno = 90;
+#else
+            errno = 38;
+#endif
             int result = -1;
 #else
             int result = fork();
