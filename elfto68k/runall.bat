@@ -43,6 +43,12 @@ if "%1" == "" (set _optflag=2) else (set _optflag=%1)
 rem note that ttypes.c produces difference results for gcc 8.2.0 vs gcc 13.2.0
 if "%2" == "" (set _gccver=8.2.0) else (set _gccver=%2)
 
+rem exit code 77 tells runall.py to report the tests as skipped rather than failed
+if not exist ..\gcc-%_gccver%\bin\m68k-elf-gcc.exe (
+    echo No m68k-elf cross compiler found in ..\gcc-%_gccver%, so the elfto68k tests can't be built. To build one, see README.md in the m68 folder ^(buildgcc-8.2.0.sh^). 1>&2
+    exit /b 77
+)
+
 echo building elfto68k
 echo building elfto68k >>%outputfile%
 call m.bat >>%outputfile%

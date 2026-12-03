@@ -20,8 +20,11 @@ fi
 
 if [ -z "$gccpath" ] || [ ! -x "$gccpath/bin/m68k-elf-gcc" ] || \
    [ ! -x "$gccpath/bin/m68k-elf-as" ]; then
-    echo "Missing m68k-elf toolchain. Set GCCPATH to its installation prefix (containing bin/m68k-elf-gcc and bin/m68k-elf-as)." >&2
-    exit 1
+    # 77 tells runall.py to report the tests as skipped rather than failed.
+    echo "No m68k-elf cross compiler found (looked in ${gccpath:-the default locations}), so the elfto68k tests can't be built." \
+         "To build one, see README.md in the m68 folder (buildgcc-8.2.0.sh on Linux, buildgcc-macos.sh on macOS)," \
+         "or set GCCPATH to an existing prefix containing bin/m68k-elf-gcc and bin/m68k-elf-as." >&2
+    exit 77
 fi
 gcccmd=$gccpath/bin/m68k-elf-gcc
 # Use the installed version, including when selecting a toolchain from PATH.

@@ -35,6 +35,10 @@ SERIAL_APPS = set('mysort trw trw2 tmmap tdir fileops ff fopentst trename ba glo
 HOST_FOLDERS = {'armos': 'armos', 'rvos': 'rvos', 'm68': 'm68',
                 'sparcos': 'sparcos', 'x64os': 'x64os', 'x32os': 'x64os'}
 
+# A script exits with this (the automake convention) when a prerequisite such as a
+# cross compiler is unavailable, after printing why and how to get it on stderr.
+SKIP_EXIT = 77
+
 @dataclass
 class Step:
     binary: str = ''
@@ -385,6 +389,12 @@ class Runner:
                 else:
                     result['stderr'] += out.decode('utf-8', errors='replace')
                 result['stderr'] += err.decode('utf-8', errors='replace').replace('\r\n', '\n')
+                if step.script and p.returncode == SKIP_EXIT:
+                    # A missing prerequisite such as a cross compiler: report the
+                    # script's explanation and skip its baseline comparison.
+                    message = ' '.join(err.decode('utf-8', errors='replace').split())
+                    result.update(status='skipped', prerequisite=True, reason=message or 'Prerequisite unavailable')
+                    break
                 allowed = {step.expected, step.expected & 255}
                 if p.returncode not in allowed or p.returncode < 0:
                     reason = err.decode('utf-8', errors='replace').strip().splitlines() if step.script else []
@@ -513,7 +523,10 @@ def main(argv=None, root=None):
                 complete = {c.name for c in chosen} == full_names
                 if not args.no_compare and not complete and not filtered:
                     print('Partial transcript: full-baseline comparison disabled for ' + output['path'])
-                if compare and complete:
+                unavailable = [r for r in group if r.get('prerequisite')]
+                if compare and complete and unavailable:
+                    print('Baseline comparison skipped for %s: missing prerequisite for %s' % (output['path'], ', '.join(r['name'] for r in unavailable)))
+                elif compare and complete:
                     linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' else None
                     baseline_name = linux_baseline or output['baseline']
                     baseline = root / baseline_name
