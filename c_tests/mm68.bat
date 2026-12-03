@@ -33,7 +33,10 @@ rem build the assembly portion with _start and syscalls
 rem actually build the app
 %gcc% %defines% %includes% %gccflags% ..\m68.cxx ..\m68000.cxx newlib68.c -l:m68start.o -L./ -l:libm.a -l:libstdc++.a -static -o m68 %ldflags%
 
+rem Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if not "%BUILD_LISTINGS%"=="1" goto skip_listing
 %gccpath%\m68k-elf\bin\objdump.exe -d m68 >m68.txt
+:skip_listing
 
 copy m68 ..\bin 1>nul 2>nul
 
