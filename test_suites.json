@@ -354,6 +354,7 @@
         {
           "path": "test_m68.txt",
           "baseline": "baseline_test_m68.txt",
+          "linux_baseline": "baseline_test_m68_linux.txt.gz",
           "suites": [
             "assembly",
             "c",
@@ -370,13 +371,13 @@
           ],
           "whitespace": "all",
           "ignore_lines": [
-            "elfto68k\\.cxx\\s*",
-            "[0-9,]+ ms for [0-9]+ iterations\\s*"
+            "elfto68k\\.cxx\\s*"
           ]
         },
         {
           "path": "aztec68k/tests/test_aztec.txt",
           "baseline": "aztec68k/tests/baseline_test_aztec.txt",
+          "ignore_lines": ["symto68k\\.cxx\\s*"],
           "suites": [
             "aztec"
           ],
@@ -385,6 +386,7 @@
         {
           "path": "aztec68k_5.2a/tests/test_aztec.txt",
           "baseline": "aztec68k_5.2a/tests/baseline_test_aztec.txt",
+          "ignore_lines": ["symto68k\\.cxx\\s*"],
           "suites": [
             "aztec52"
           ],

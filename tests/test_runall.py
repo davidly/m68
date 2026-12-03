@@ -71,6 +71,12 @@ class RunnerTests(unittest.TestCase):
         result = self.runner.run(cases[0])
         self.assertEqual(result['status'], 'failed', result)
         self.assertFalse((self.root / 'child.txt').exists())
+        path.write_text('@echo Install ntvdm 1>&2\n@exit /b 127\n' if os.name == 'nt'
+                        else 'echo Install ntvdm >&2\nexit 127\n')
+        result = self.runner.run(cases[0])
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(result['reason'], 'Install ntvdm')
+        self.assertEqual(result['steps'][0]['exit'], 127)
         path.write_text(original_script)
         config['outputs'] = [{'suites': ['compiler'], 'path': 'collected.txt', 'baseline': 'baseline.txt'}]
         (self.root / 'test_suites.json').write_text(json.dumps({'default': 'm68', 'profiles': {'m68': config}}))
@@ -86,6 +92,17 @@ class RunnerTests(unittest.TestCase):
         ignore = [r'elfto68k\.cxx\s*', r'[0-9,]+ ms for [0-9]+ iterations\s*']
         self.assertEqual(m.normalize('elfto68k.cxx\n123 ms for 2 iterations\nanswer 42\n', 'all', ignore), ['answer42'])
         self.assertNotEqual(m.normalize('answer 42', 'all', ignore), m.normalize('answer 43', 'all', ignore))
+
+    def test_runtime_fields_preserve_results(self):
+        transcript = ('east coast time: set tz \'TZ=EST+5\' tz: \'EST+5\', year: 2026, month 5, day 8, hour 10, min 41, sec 43\n'
+                      '126 ms for 3 iterations\n'
+                      '15 AT_PLATFORM string address 0x1020 "sparc"\n'
+                      'answer 42\n')
+        actual = transcript.replace('126 ms', '500 ms').replace('hour 10', 'hour 11').replace('0x1020', '0x2040')
+        expected = m.normalize(transcript, runtime_fields=True)
+        self.assertEqual(expected, m.normalize(actual, runtime_fields=True))
+        for before, after in [('3 iterations', '4 iterations'), ('EST+5', 'EST+6'), ('sparc', 'arm'), ('answer 42', 'answer 43')]:
+            self.assertNotEqual(expected, m.normalize(actual.replace(before, after), runtime_fields=True))
 
     def test_progress_uses_overall_total_across_output_groups(self):
         runner = types.SimpleNamespace(run=lambda case: {'name': case.name, 'status': 'passed'})

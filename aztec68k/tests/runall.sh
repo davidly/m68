@@ -1,4 +1,10 @@
 #!/bin/bash
+
+if ! command -v ntvdm >/dev/null 2>&1; then
+    echo 'Aztec tests require ntvdm on PATH. Build ntvdm and run: export PATH="$HOME/github/ntvdm:$PATH"' >&2
+    exit 127
+fi
+
 #set -x
 
 _runcmd="${_m68runcmd:-../../m68}"

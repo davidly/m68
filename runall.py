@@ -10,6 +10,7 @@ import contextlib
 import datetime
 import difflib
 import fnmatch
+import gzip
 import hashlib
 import json
 import math
@@ -220,13 +221,32 @@ def runner_command(root, profile, mode, override=None, emulator_args=()):
     return cmd + list(emulator_args)
 
 
-def normalize(text, whitespace='exact', ignore_lines=()):
+RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replacement in (
+    (r"(.*\btz: '[^']*',? year:) \d{4},? month:? \d+,? day:? \d+,? hour:? \d+,? min:? \d+,? sec:? \d+", r'\1 <clock>'),
+    (r'(Date:) \d{2}/\d{2}/\d{4} \((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\)', r'\1 <date>'),
+    (r'(Time:) \d{2}:\d{2}:\d{2}', r'\1 <time>'),
+    (r'\s*[\d,]+(?:\.\d+)? (milliseconds|microseconds(?: \(-?\d+\))?|ms for \d+ iterations)\s*', r'<elapsed> \1'),
+    (r'(serial runtime:\s*)\d+(?:\.\d+)?(ms)', r'\1<elapsed>\2'),
+    (r'(\s*(?:dictionary|generate|render|total ms):\s*)\d+', r'\1<elapsed>'),
+    (r'(\s*\d+\s+AT_(?:RANDOM|EXECFN|PLATFORM)\s+(?:16-byte|string) address\s+)0x[0-9a-fA-F]+(.*)', r'\1<address>\2'),
+    (r'(\s*[rwx-]{9}\s+\d+\s+)\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\s+<checkout>/c_tests/ff\.c)', r'\1<mtime>\2'),
+))
+
+
+def normalize(text, whitespace='exact', ignore_lines=(), *, runtime_fields=False):
     lines = text.replace('\r\n', '\n').splitlines()
     # Only boundary timestamps are metadata. Embedded program output stays intact.
     is_date = lambda s: bool(re.match(r'^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b|^\d{4}-\d\d-\d\d[T ]', s))
     if lines and is_date(lines[0]): lines.pop(0)
     if lines and is_date(lines[-1]): lines.pop()
     if ignore_lines: lines = [s for s in lines if not any(re.fullmatch(pattern, s) for pattern in ignore_lines)]
+    if runtime_fields:
+        for index, line in enumerate(lines):
+            for pattern, replacement in RUNTIME_FIELDS:
+                match = pattern.fullmatch(line)
+                if match:
+                    lines[index] = match.expand(replacement)
+                    break
     if whitespace == 'all': lines = [''.join(s.split()) for s in lines]
     elif whitespace == 'collapse': lines = [' '.join(s.split()) for s in lines]
     return lines
@@ -365,13 +385,16 @@ class Runner:
                 else:
                     result['stderr'] += out.decode('utf-8', errors='replace')
                 result['stderr'] += err.decode('utf-8', errors='replace').replace('\r\n', '\n')
-                if step.transcript:
-                    transcript = (cwd / step.transcript).read_text(encoding='utf-8', errors='replace')
-                    result['stdout'] += '\n'.join(normalize(transcript)) + '\n'
-                    record['transcript'] = str(cwd / step.transcript)
                 allowed = {step.expected, step.expected & 255}
                 if p.returncode not in allowed or p.returncode < 0:
-                    result.update(status='failed', reason=result.get('reason', 'Unexpected exit status'))
+                    reason = err.decode('utf-8', errors='replace').strip().splitlines() if step.script else []
+                    result.update(status='failed', reason=result.get('reason', reason[0] if reason else 'Unexpected exit status'))
+                if step.transcript:
+                    transcript_path = cwd / step.transcript
+                    if transcript_path.is_file() or result['status'] != 'failed':
+                        transcript = transcript_path.read_text(encoding='utf-8', errors='replace')
+                        result['stdout'] += '\n'.join(normalize(transcript)) + '\n'
+                        record['transcript'] = str(transcript_path)
                 if 'hard termination!!!' in (result['stdout'] + result['stderr']).lower():
                     result.update(status='failed', reason='Emulator hard termination')
             except (OSError, ValueError) as e:
@@ -491,13 +514,21 @@ def main(argv=None, root=None):
                 if not args.no_compare and not complete and not filtered:
                     print('Partial transcript: full-baseline comparison disabled for ' + output['path'])
                 if compare and complete:
-                    baseline = root / output['baseline']
+                    linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' else None
+                    baseline_name = linux_baseline or output['baseline']
+                    baseline = root / baseline_name
                     if not baseline.is_file():
                         comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': 'Missing baseline'})
                         print('Missing baseline: ' + str(baseline))
                     else:
-                        expected = normalize(baseline.read_text(encoding='utf-8', errors='replace'), output.get('whitespace', 'exact'), output.get('ignore_lines', []))
-                        actual = normalize(transcript, output.get('whitespace', 'exact'), output.get('ignore_lines', []))
+                        opener = gzip.open if baseline.suffix == '.gz' else open
+                        with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
+                            reference_text = reference.read()
+                        actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/') if linux_baseline else transcript
+                        whitespace = output.get('whitespace', 'exact')
+                        ignore_lines = output.get('ignore_lines', [])
+                        expected = normalize(reference_text, whitespace, ignore_lines, runtime_fields=True)
+                        actual = normalize(actual_text, whitespace, ignore_lines, runtime_fields=True)
                         diff = list(difflib.unified_diff(expected, actual, fromfile=str(baseline), tofile=str(destination), lineterm=''))
                         comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff)})
                         if diff:

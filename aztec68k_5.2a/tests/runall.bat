@@ -1,6 +1,12 @@
 @echo off
 setlocal
 
+where ntvdm >nul 2>&1
+if errorlevel 1 (
+    echo Aztec tests require ntvdm on PATH. Build ntvdm.exe and add its directory to PATH. 1>&2
+    exit /b 127
+)
+
 set _runcmd=..\..\m68
 if defined _m68runcmd set "_runcmd=%_m68runcmd%"
 
