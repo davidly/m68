@@ -7,4 +7,4 @@ set --
 if [ "$(uname -s)" != Darwin ]; then
     set -- -static
 fi
-"${CXX:-g++}" -DM68 -O3 -fno-builtin -I.. -I. elfto68k.cxx -o elfto68k "$@"
+"${CXX:-g++}" -DM68 -O3 -I.. -I. elfto68k.cxx -o elfto68k "$@"
