@@ -9,7 +9,7 @@ else
 fi
 
 if [ "$2" == "" ]; then
-    gccver="13.2.0"
+    gccver="8.2.0"
 else
     gccver=$2
 fi
@@ -27,9 +27,9 @@ gccflags="-mcpu=68000 -x c++ -fno-use-cxa-atexit -O$optflags -ffunction-sections
 ldflags="-Wl,--section-start=.init=0x4000 -Wl,--gc-sections"
 
 # generate .s files for debugging
-$gcccmd "${incpaths[@]}" $gccflags $defines ../m68.cxx -S -fverbose-asm -o m68.s
-$gcccmd "${incpaths[@]}" $gccflags $defines ../m68000.cxx -S -fverbose-asm -o m68000.s
-$gcccmd "${incpaths[@]}" $gccflags $defines newlib68.c -S -fverbose-asm -o newlib68.s
+"$gcccmd" "${incpaths[@]}" $gccflags $defines ../m68.cxx -S -fverbose-asm -o m68.s
+"$gcccmd" "${incpaths[@]}" $gccflags $defines ../m68000.cxx -S -fverbose-asm -o m68000.s
+"$gcccmd" "${incpaths[@]}" $gccflags $defines newlib68.c -S -fverbose-asm -o newlib68.s
 
 # build the assembly portion with _start and syscalls
 "$gccpath/bin/m68k-elf-as" -mcpu=68000 m68start.s -o m68start.o
