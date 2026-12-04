@@ -1,7 +1,7 @@
 # Building on Linux and macOS
 
 Build the native converter with `./m.sh`. It links statically on Linux and
-uses normal dynamic system linking on macOS, like the parent `mmac.sh`.
+uses normal dynamic system linking on macOS, like the parent `m.sh`.
 Set `CXX` to select another host C++ compiler.
 
 The other scripts cross-compile **68000 CP/M executables**. Their static-link

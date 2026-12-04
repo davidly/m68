@@ -54,8 +54,8 @@ files:
    * djl_mmap.hxx: Support for mmap syscalls.
    * djl_os.hxx:   Abstracts various OS, CPU, and compiler-specific concepts
    * djltrace.hxx: Used for tracing status and instructions
-   * m.bat/mmac.sh/m.sh: Builds debug versions of m68 on Windows/macOS/Linux
-   * mr.bat/mrmac.sh/mr.sh: Builds release versions of m6 on Windows/macOS/Linux
+   * m.bat/m.sh: Builds debug versions of m68 on Windows or Linux/macOS
+   * mr.bat/mr.sh: Builds release versions of m68 on Windows or Linux/macOS
    * runall.bat/runall.sh: Runs test apps in c_tests to validate m68. Use argument "nested" to run the 68000 c_tests\m68.elf in the native m68.
    * baseline_test_m68.txt: Expected results of runall.bat/runall.sh test scripts
    * mgr.bat/mclr.bat: Builds m68 on Windows using gcc and clang. clang and gcc versions of m68 are about 14% faster than msft C++.
@@ -209,7 +209,7 @@ xcode-select --install # If developer tools are not already installed.
 brew install gcc@14 make gmp mpfr libmpc
 cd ~/github/m68
 JOBS=4 bash buildgcc-macos.sh
-bash mrmac.sh
+./mr.sh
 bash c_tests/m.sh e 2 8.2.0
 ./m68 c_tests/e.elf
 ```
@@ -392,3 +392,23 @@ level (default 2); the optional second selects the installed GCC version
 The root `runall.sh` / `runall.bat` use the Python runner; `--suite c`
 selects these compiled tests, and `--no-compare` validates execution
 without comparing historical output.
+
+## Host builds on Linux and macOS
+
+```sh
+./m.sh     # Debug: -O0 -g3, DEBUG defined, assertions enabled
+./mr.sh    # Release: -O3, NDEBUG defined
+```
+
+Both launchers work from any current directory and write the named emulator in
+the checkout. Linux links statically by default; use `STATIC=0` for dynamic
+linking. macOS uses the selected SDK and normal system linking. The shared
+`tools/build-host.sh` contains the platform and compiler selection.
+
+Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
+`CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated
+flags; additional quoted compiler arguments may be passed to either launcher.
+Use `OUTPUT=/path/to/emulator` to choose another output, or
+`CXXFLAGS=-flto ./mr.sh` to enable link-time optimization. `--help` lists the
+interface. Old platform/compiler-specific host launchers have been removed;
+Windows batch files and guest cross-compilation scripts retain their own roles.

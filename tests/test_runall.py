@@ -362,4 +362,14 @@ print('first')
         self.assertEqual(code, 1, output)
         self.assertIn('answer 43', (self.root/'output/result.txt.diff').read_text())
 
+    def test_rust_duration_units_are_metadata_but_counts_remain_significant(self):
+        norm = lambda s: m.normalize(s, runtime_fields=True)
+        expected = norm('serial runtime: 1.250ms\nmoves: 6493\niterations: 1')
+        for duration in ['918µs','918μs','918us','950ns','1.2s','4ms']:
+            actual = 'serial runtime: '+duration+'\nmoves: 6493\niterations: 1'
+            self.assertEqual(expected,norm(actual))
+            self.assertNotEqual(expected,norm(actual.replace('moves: 6493','moves: 6494')))
+            self.assertNotEqual(expected,norm(actual.replace('iterations: 1','iterations: 2')))
+        self.assertNotEqual(norm('serial runtime: invalid'),norm('serial runtime: 1ms'))
+
 if __name__=='__main__': unittest.main()

@@ -230,7 +230,7 @@ RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replaceme
     (r'(Date:) \d{2}/\d{2}/\d{4} \((?:Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\)', r'\1 <date>'),
     (r'(Time:) \d{2}:\d{2}:\d{2}', r'\1 <time>'),
     (r'\s*[\d,]+(?:\.\d+)? (milliseconds|microseconds(?: \(-?\d+\))?|ms for \d+ iterations)\s*', r'<elapsed> \1'),
-    (r'(serial runtime:\s*)\d+(?:\.\d+)?(ms)', r'\1<elapsed>\2'),
+    (r'(serial runtime:\s*)\d+(?:\.\d+)?(?:ns|[uµμ]s|ms|s)', r'\1<elapsed>'),
     (r'(\s*(?:dictionary|generate|render|total ms):\s*)\d+', r'\1<elapsed>'),
     (r'(\s*\d+\s+AT_(?:RANDOM|EXECFN|PLATFORM)\s+(?:16-byte|string) address\s+)0x[0-9a-fA-F]+(.*)', r'\1<address>\2'),
     (r'(\s*[rwx-]{9}\s+\d+\s+)\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\s+<checkout>/c_tests/ff\.c)', r'\1<mtime>\2'),

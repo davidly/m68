@@ -1,1 +1,4 @@
-g++ -DNDEBUG -DM68 -O3 -I .  -ffunction-sections -fdata-sections m68.cxx m68000.cxx -o m68 -static  -Wl,--gc-sections
+#!/bin/bash
+set -e
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+exec "$script_dir/tools/build-host.sh" release m68 "$@"

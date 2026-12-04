@@ -10,7 +10,7 @@ the nested emulator with:
 The build scripts use the shared `elfto68k/toolchain.sh` discovery, including
 `~/outrun/8.2.0` on macOS. Set `GCCPATH` to select another installation prefix.
 Static linking here targets 68000 ELF, not macOS. The native parent emulator
-can be built with `./mmac.sh` on macOS.
+can be built with `./m.sh` on macOS.
 
 Run individual tests from the repository root, for example:
 

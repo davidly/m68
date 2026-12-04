@@ -1,1 +1,4 @@
-g++ -DM68 -O3 -I . m68.cxx m68000.cxx -o m68 -static
+#!/bin/bash
+set -e
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+exec "$script_dir/tools/build-host.sh" debug m68 "$@"
