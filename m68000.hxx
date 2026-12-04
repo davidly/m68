@@ -269,11 +269,11 @@ private:
     void trace_state( void );                  // trace the machine current status
     void unhandled( void );
     const char * render_flags( void );
-    uint8_t effective_value8( uint32_t x );
-    uint16_t effective_value16( uint32_t x );
-    uint32_t effective_value32( uint32_t x );
-    uint32_t effective_address( void );
-    uint32_t effective_address2( uint16_t m, uint16_t reg );
+    uint8_t effective_value8( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
+    uint16_t effective_value16( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
+    uint32_t effective_value32( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
+    uint32_t effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
+    uint32_t effective_address2( uint16_t m, uint16_t reg, uint16_t op_size );
     const char * effective_string( void );
     const char * effective_string2( uint16_t m, uint16_t reg );
     int32_t decode_ea_displacement( bool & is_a, bool & is_l, uint16_t & Xn );
@@ -284,7 +284,7 @@ private:
     template < typename T, typename W > void set_flags( T a, T b, T result, W result_wide, bool setx, bool xbehavior, bool addition );
     uint8_t bcd_add( uint8_t a, uint8_t b );
     uint8_t bcd_sub( uint8_t a, uint8_t b );
-    void save_rotate( uint32_t result );
+    void save_rotate( uint16_t ea_reg, uint16_t op_size, uint32_t result );
     bool handle_trap( uint16_t vector, uint32_t pc_return );
 
     inline char get_size() const { return ( 0 == op_size ) ? 'b' : ( 1 == op_size ) ? 'w' : ( 2 == op_size ) ? 'l' : '?'; }
