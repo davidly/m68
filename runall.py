@@ -237,7 +237,106 @@ RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replaceme
 ))
 
 
-def normalize(text, whitespace='exact', ignore_lines=(), *, runtime_fields=False):
+# Only deployment-specific prefixes are removed; guest-relative filenames remain
+# significant (including the executable named in AT_EXECFN).
+CHECKOUT_PREFIX = re.compile(r'/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
+TYPE_NAME = r'(?:u?int(?:8|16|32|64|128)|float|double|ldouble)'
+TYPE_SUMS = re.compile(r'(cast|overflow):types(' + TYPE_NAME + r')\+(' + TYPE_NAME +
+                       r'),size(\d+),sumA([^,]+),sumB([^,]+),sumC([^,]+)')
+
+
+def portable_runtime_line(line):
+    line = CHECKOUT_PREFIX.sub('<checkout>/', line)
+    # Watcom's old baseline ran the same guests from ow/; the current runner
+    # keeps them in ow/bin and builds ff from the shared C source.
+    line = re.sub(r'^(argument 0: )bin/([A-Za-z0-9_]+\.elf)$', r'\1\2', line)
+    line = re.sub(r"^(argv\[\s*0\s*\]: ')bin/([A-Za-z0-9_]+\.elf')$", r'\1\2', line)
+    line = re.sub(r'^bin/(trw2\.elf completed with great success)$', r'\1', line)
+    line = line.replace('<checkout>/ow/ff.c', '<checkout>/c_tests/ff.c')
+    # Optional termios macros are compile-time header features, not emulator
+    # state. Accept only their known Linux values; wrong values remain visible.
+    if re.fullmatch(r'\s*(?:echoke 0x800|extproc 0x10000|echoprt 0x400|echoctl 0x200|iutf8 0x4000)\s*', line):
+        return None
+    line = re.sub(r'^(c_cc elements: )0x(?:13|20)$', r'\1<header-size>', line)
+    # TZ inherited from the historical host is optional. Explicit setenv/timezone
+    # tests below this initial observation still compare their values exactly.
+    if re.fullmatch(r"\s*(?:environment variable \d+: TZ=.*|penv\[\s*\d+\s*\]: 'TZ=[^']*')\s*", line):
+        return None
+    line = re.sub(r"^(before TZ is set: tz: )'[^']*'", r"\1'<inherited>'", line)
+    # File-search tests report host metadata, but must still find the same file
+    # with the same source size. Only the regenerated nested emulator varies in size.
+    line = re.sub(r'^(\s*)[rwx-]{9}(\s+\d+\s+)\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\s+<checkout>/(?:c_tests/ff\.c|pascal_tests/ff\.pas))$',
+                  r'\1<mode>\2<mtime>\3', line)
+    line = re.sub(r'^\s*[rwx-]{9}\s+\d+\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\s+/M68\.68K$',
+                  '<mode> <build-size> <mtime> /M68.68K', line)
+    # 0x69690069 is m68's private AT_EH_FRAME_BEGIN tag (linuxem.h), not
+    # an arbitrary unknown aux-vector value. Keep its tag and presence checked.
+    line = re.sub(r'^(\s*1768489065\s+UNKNOWN\s+unknown\s+)0x[0-9a-fA-F]+$', r'\1<address>', line)
+    return line
+
+
+def close_printed_float(expected, actual, relative=2e-6):
+    if expected == actual:
+        return True
+    try:
+        a, b = float(expected), float(actual)
+    except ValueError:
+        return False
+    # Never hide NaN/Inf changes, signed-zero changes, or small nonzero results.
+    if not (math.isfinite(a) and math.isfinite(b)) or a == 0 or b == 0:
+        return False
+    return math.isclose(a, b, rel_tol=relative, abs_tol=0)
+
+
+def valid_variant_sum(value, right):
+    try:
+        number = float(value)
+    except ValueError:
+        return False
+    if not math.isfinite(number):
+        return False
+    if right in ('int16', 'int32'):
+        bits = int(right[3:])
+        return number.is_integer() and -(2 ** (bits - 1)) <= number < 2 ** (bits - 1)
+    return number > 0
+
+
+def equivalent_numeric_line(expected, actual):
+    """Tolerate only documented compiler-dependent ttypes fields and Rust f32 display."""
+    a, b = TYPE_SUMS.fullmatch(''.join(expected.split())), TYPE_SUMS.fullmatch(''.join(actual.split()))
+    if a and b and a.groups()[:4] == b.groups()[:4]:
+        op, left, right, size = a.groups()[:4]
+        # ttypes.c deliberately invokes signed overflow and documents that its
+        # totals vary by compiler. Limit the exemption to affected sumB pairs;
+        # retain sumA/sumC, the operation, types, size, and every row.
+        unstable_b = (left, right) in {('int32', 'int16'), ('uint32', 'int32'), ('uint64', 'float')}
+        for index, (x, y) in enumerate(zip(a.groups()[4:], b.groups()[4:])):
+            if x == y or (index == 1 and unstable_b and valid_variant_sum(x, right) and valid_variant_sum(y, right)):
+                continue
+            floating = left == 'float' or (index == 1 and right == 'float')
+            if not floating or not close_printed_float(x, y):
+                return False
+        return True
+    # Different Rust library versions print the same f32 acos with different
+    # precision. No global numeric tolerance applies to other program output.
+    a = re.fullmatch(r'r32\s+acos:\s*(\S+)', expected)
+    b = re.fullmatch(r'r32\s+acos:\s*(\S+)', actual)
+    return bool(a and b and close_printed_float(a[1], b[1], relative=1e-6))
+
+
+def comparison_actual(expected, actual):
+    """Return a diff view; the original transcript remains unchanged on disk."""
+    result = list(actual)
+    tolerated = 0
+    if len(expected) == len(actual):
+        for i, (a, b) in enumerate(zip(expected, actual)):
+            if a != b and equivalent_numeric_line(a, b):
+                result[i] = a
+                tolerated += 1
+    return result, tolerated
+
+
+def normalize(text, whitespace='exact', ignore_lines=(), *, runtime_fields=False, ignore_blank_lines=False):
     lines = text.replace('\r\n', '\n').splitlines()
     # Only boundary timestamps are metadata. Embedded program output stays intact.
     is_date = lambda s: bool(re.match(r'^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b|^\d{4}-\d\d-\d\d[T ]', s))
@@ -245,12 +344,20 @@ def normalize(text, whitespace='exact', ignore_lines=(), *, runtime_fields=False
     if lines and is_date(lines[-1]): lines.pop()
     if ignore_lines: lines = [s for s in lines if not any(re.fullmatch(pattern, s) for pattern in ignore_lines)]
     if runtime_fields:
-        for index, line in enumerate(lines):
+        portable = []
+        for line in lines:
+            line = portable_runtime_line(line)
+            if line is None:
+                continue
             for pattern, replacement in RUNTIME_FIELDS:
                 match = pattern.fullmatch(line)
                 if match:
-                    lines[index] = match.expand(replacement)
+                    line = match.expand(replacement)
                     break
+            portable.append(line)
+        lines = portable
+    if ignore_blank_lines:
+        lines = [line for line in lines if line.strip()]
     if whitespace == 'all': lines = [''.join(s.split()) for s in lines]
     elif whitespace == 'collapse': lines = [' '.join(s.split()) for s in lines]
     return lines
@@ -540,10 +647,14 @@ def main(argv=None, root=None):
                         actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/') if linux_baseline else transcript
                         whitespace = output.get('whitespace', 'exact')
                         ignore_lines = output.get('ignore_lines', [])
-                        expected = normalize(reference_text, whitespace, ignore_lines, runtime_fields=True)
-                        actual = normalize(actual_text, whitespace, ignore_lines, runtime_fields=True)
+                        normalization = dict(runtime_fields=True, ignore_blank_lines=output.get('ignore_blank_lines', False))
+                        expected = normalize(reference_text, whitespace, ignore_lines, **normalization)
+                        actual = normalize(actual_text, whitespace, ignore_lines, **normalization)
+                        actual, tolerated = comparison_actual(expected, actual)
+                        if tolerated:
+                            print('Accepted %d compiler-dependent numeric lines in %s' % (tolerated, output['path']))
                         diff = list(difflib.unified_diff(expected, actual, fromfile=str(baseline), tofile=str(destination), lineterm=''))
-                        comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff)})
+                        comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff), 'tolerated_numeric_lines': tolerated})
                         if diff:
                             atomic_write(Path(str(destination) + '.diff'), '\n'.join(diff) + '\n')
                             print('\n'.join(diff[:args.diff_lines]))

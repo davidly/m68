@@ -361,7 +361,8 @@
             "legacy",
             "recursive"
           ],
-          "whitespace": "all"
+          "whitespace": "all",
+          "ignore_blank_lines": true
         },
         {
           "path": "elfto68k/test_elfto68k.txt",

@@ -281,4 +281,85 @@ print('first')
         self.assertEqual(cases[-1].steps[2].args,['-a:6','-x','c_tests/tp.bas'])
         self.assertEqual(cases[-1].steps[3].binary,'c_tests/clangbin2/ba')
 
+    def test_checkout_metadata_is_portable_but_filenames_and_sizes_are_checked(self):
+        old = ('rw-r--r-- 123 2026-01-02 03:04:05 /Users/david/OneDrive/sparcos/c_tests/ff.c\n'
+               '31 AT_EXECFN string address 0x1234 "/Users/david/OneDrive/sparcos/c_tests/bin2/taux.elf"\n')
+        new = old.replace('/Users/david/OneDrive/', '/Users/davidlee/github/').replace('rw-r--r--', 'rwxrwxrwx').replace('2026-01-02', '2026-11-12').replace('0x1234', '0x5678')
+        norm = lambda s: m.normalize(s, runtime_fields=True)
+        self.assertEqual(norm(old), norm(new))
+        for before, after in [('123 ', '124 '), ('ff.c', 'wrong.c'), ('taux.elf', 'wrong.elf')]:
+            self.assertNotEqual(norm(old), norm(new.replace(before, after)))
+
+    def test_inherited_timezone_is_optional_but_explicit_timezone_remains_checked(self):
+        a = ("environment variable 1: TZ=PacificDaylightTime+8\n"
+             "penv[ 3 ]: 'TZ=PacificDaylightTime+8'\n"
+             "before TZ is set: tz: 'PacificDaylightTime+8', year: 2026, month 1, day 2, hour 3, min 4, sec 5\n"
+             "east coast time: set tz 'TZ=EST+5' tz: 'EST+5', year: 2026, month 1, day 2, hour 3, min 4, sec 5\n")
+        b = '\n'.join(a.splitlines()[2:]).replace("tz: 'PacificDaylightTime+8'", "tz: '(null)'")
+        norm = lambda s: m.normalize(s, runtime_fields=True)
+        self.assertEqual(norm(a), norm(b))
+        self.assertNotEqual(norm(a), norm(b.replace('EST+5', 'EST+6')))
+        self.assertNotEqual(norm("penv[ 0 ]: 'solo=iu'"), norm("penv[ 0 ]: 'solo=wrong'"))
+
+    def test_custom_m68_exception_pointer_is_an_address_not_an_ignored_aux_entry(self):
+        norm = lambda s: m.normalize(s, runtime_fields=True)
+        line = '1768489065 UNKNOWN unknown 0xbe58'
+        self.assertEqual(norm(line), norm(line.replace('0xbe58', '0xc790')))
+        self.assertNotEqual(norm(line), norm(line.replace('1768489065', '1768489066')))
+        self.assertNotEqual(norm('42 UNKNOWN unknown 0x123'), norm('42 UNKNOWN unknown 0x456'))
+
+    def test_optional_header_constants_accept_only_known_values(self):
+        norm = lambda s: m.normalize(s, runtime_fields=True)
+        self.assertEqual(norm('echoke 0x800\niutf8 0x4000\nc_cc elements: 0x13'), norm('c_cc elements: 0x20'))
+        self.assertNotEqual(norm('echoke 0x801\nc_cc elements: 0x13'), norm('c_cc elements: 0x20'))
+        self.assertNotEqual(norm('c_cc elements: 0x14'), norm('c_cc elements: 0x20'))
+        self.assertNotEqual(norm('TIOCGWINSZ 0x5413'), norm('TIOCGWINSZ 0x5414'))
+
+    def test_compiler_tolerance_is_limited_to_affected_ttypes_fields(self):
+        a = 'cast: types int32 + int16, size 3, sumA 749275686, sumB -14620, sumC -1079898496'
+        b = a.replace('sumB -14620', 'sumB 32766')
+        self.assertTrue(m.equivalent_numeric_line(a, b))
+        for before, after in [('sumA 749275686', 'sumA 749275687'), ('sumC -1079898496', 'sumC -1079898495'), ('size 3', 'size 4'), ('int16', 'int8'), ('sumB 32766', 'sumB nan')]:
+            self.assertFalse(m.equivalent_numeric_line(a, b.replace(before, after)))
+        a = 'cast: types float + uint64, size 5, sumA 1.2933e+12, sumB 2.84525340262e+12, sumC 5.69051e+12'
+        self.assertTrue(m.equivalent_numeric_line(a, a.replace('2.84525340262e+12', '2.84525346816e+12')))
+        self.assertFalse(m.equivalent_numeric_line(a, a.replace('2.84525340262e+12', '2.8454e+12')))
+        self.assertFalse(m.equivalent_numeric_line(a, a.replace('uint64', 'int64')))
+
+    def test_numeric_tolerance_preserves_ieee_edges_and_matrix_results(self):
+        for a, b in [('-0.0','0.0'), ('0.0','1e-20'), ('nan','1'), ('inf','1e30'), ('-1','1')]:
+            self.assertFalse(m.close_printed_float(a, b))
+        self.assertTrue(m.equivalent_numeric_line('r32 acos: 1.24685', 'r32 acos: 1.2468499'))
+        self.assertFalse(m.equivalent_numeric_line('r32 acos: 1.24685', 'r32 acos: 1.2469'))
+        self.assertFalse(m.equivalent_numeric_line('answer 1.24685', 'answer 1.2468499'))
+        a = 'float dim 7: sum 6440.0, dotsum 815.0, sqrtsum 538.1'
+        b = a.replace('815.0','1079.0').replace('538.1','818.7')
+        self.assertFalse(m.equivalent_numeric_line(a, b))
+        self.assertEqual(m.comparison_actual([a],[b]), ([b],0))
+        self.assertNotEqual(m.normalize('tf128 failure', runtime_fields=True), m.normalize('tf128 completed with great success', runtime_fields=True))
+
+    def test_missing_rows_and_blank_line_policy_remain_explicit(self):
+        a = 'r32 acos: 1.24685'
+        b = 'r32 acos: 1.2468499'
+        self.assertEqual(m.comparison_actual([a], [b]), ([a],1))
+        self.assertEqual(m.comparison_actual([a,'required result'], [b]), ([b],0))
+        self.assertNotEqual(m.normalize('a\n\nb'), m.normalize('a\nb'))
+        self.assertEqual(m.normalize('a\n\nb', ignore_blank_lines=True), m.normalize('a\nb', ignore_blank_lines=True))
+
+    def test_cli_reports_accepted_numeric_variants_and_rejects_real_changes(self):
+        (self.root/'test_suites.json').write_text(json.dumps(self.config()))
+        expected = 'cast: types int32 + int16, size 3, sumA 749275686, sumB -14620, sumC -1079898496'
+        observed = expected.replace('sumB -14620', 'sumB 32766')
+        (self.root/'baseline.txt').write_text('test echo\n' + expected + '\nanswer 42\n')
+        self.script('echo.py', 'print(' + repr(observed) + ')\nprint("answer 42")\n')
+        code, output = self.invoke()
+        self.assertEqual(code, 0, output)
+        report = json.loads((self.root/'output/runall_results.json').read_text())
+        self.assertEqual(report['comparisons'][0]['tolerated_numeric_lines'], 1)
+        self.assertIn(observed, (self.root/'output/result.txt').read_text())
+        self.script('echo.py', 'print(' + repr(observed) + ')\nprint("answer 43")\n')
+        code, output = self.invoke()
+        self.assertEqual(code, 1, output)
+        self.assertIn('answer 43', (self.root/'output/result.txt.diff').read_text())
+
 if __name__=='__main__': unittest.main()

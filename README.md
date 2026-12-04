@@ -257,10 +257,24 @@ runners from modifying the same fixtures simultaneously.
 
 The original transcript filenames and baselines are retained. Each transcript
 also has a `.stderr` companion, and mismatches produce a `.diff`. A JSON results
-report records test status, commands, exit codes, and duration. Date headers and
-line endings are normalized for comparison; program output differences remain
-failures. `--output-dir PATH` places reports outside the checkout. A nonzero
-runner exit status indicates execution failures or baseline differences.
+report records test status, commands, exit codes, and duration. Comparison
+normalizes checkout prefixes, inherited host timezone observations, address fields,
+and file-search metadata; filenames and source sizes remain checked. Optional
+termios header features accept only their known constant values. m68's compiler
+transcript also ignores blank lines in legacy compiler banners.
+
+The deliberately overflow-heavy `ttypes` test documents compiler-dependent
+results. Comparison permits bounded float rounding (relative tolerance `2e-6`)
+and `sumB` variations for its affected `int32/int16`, `uint32/int32`, and
+`uint64/float` pairs, while preserving the operation, types, dimensions, other
+integer totals, and row count. Rust's `r32 acos` display permits `1e-6` relative
+rounding. These are specific field rules, not a general numeric tolerance;
+NaN/infinity, signed zero, missing rows, matrix results, and other output remain
+strict. The JSON report records accepted numeric-line counts, and raw transcripts
+retain the original values.
+
+`--output-dir PATH` places reports outside the checkout. A nonzero runner exit
+status indicates execution failures or remaining baseline differences.
 
 `--only` accepts an application name or test-name glob (quote globs in the shell).
 `--opt` selects optimization levels; both options disable full-suite baseline
