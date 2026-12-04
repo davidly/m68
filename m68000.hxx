@@ -181,12 +181,6 @@ private:
     uint32_t usp;                                  // usermode stack pointer
 
     uint16_t op;                                   // the currently executing opcode found at pc
-    uint16_t hi4;                                  // bits 15..12
-    uint16_t op_reg;                               // bits 11..9
-    uint16_t op_mode;                              // bits 8..6
-    uint16_t op_size;                              // bits 7..6
-    uint16_t ea_mode;                              // bits 5..3
-    uint16_t ea_reg;                               // bits 2..0
 
     uint8_t * mem;                                 // RAM for the 68000 is here
     uint8_t * beyond_mem;                          // first byte beyond the RAM
@@ -266,7 +260,8 @@ private:
     inline bool flag_s() { return ( 0 != ( sr & 0x2000 ) ); }
     inline bool flag_t() { return ( 0 != ( sr & 0x8000 ) ); } // t1. t0 is always 0 on a 68000
 
-    void trace_state( void );                  // trace the machine current status
+    // Trace using the current instruction's local decode fields.
+    void trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint16_t op_size, uint16_t ea_mode, uint16_t ea_reg );
     void unhandled( void );
     const char * render_flags( void );
     uint8_t effective_value8( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
@@ -274,8 +269,7 @@ private:
     uint32_t effective_value32( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
     uint32_t effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
     uint32_t effective_address2( uint16_t m, uint16_t reg, uint16_t op_size );
-    const char * effective_string( void );
-    const char * effective_string2( uint16_t m, uint16_t reg );
+    const char * effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
     int32_t decode_ea_displacement( bool & is_a, bool & is_l, uint16_t & Xn );
     int32_t get_ea_displacement();
     template <typename T> T do_add( T a, T b, bool setflags, bool setx, bool addx );
@@ -287,7 +281,7 @@ private:
     void save_rotate( uint16_t ea_reg, uint16_t op_size, uint32_t result );
     bool handle_trap( uint16_t vector, uint32_t pc_return );
 
-    inline char get_size() const { return ( 0 == op_size ) ? 'b' : ( 1 == op_size ) ? 'w' : ( 2 == op_size ) ? 'l' : '?'; }
+    static inline char get_size( uint16_t op_size ) { return ( 0 == op_size ) ? 'b' : ( 1 == op_size ) ? 'w' : ( 2 == op_size ) ? 'l' : '?'; }
 
     inline void push( uint32_t x )
     {

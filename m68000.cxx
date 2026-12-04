@@ -112,7 +112,7 @@ inline int32_t m68000::decode_ea_displacement( bool & is_a, bool & is_l, uint16_
     return (int8_t) ( 0xff & extension );
 } //decode_ea_displacement
 
-const char * m68000::effective_string()
+const char * m68000::effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size )
 {
     static char ea[ 40 ];
     ea[0] = 0;
@@ -219,18 +219,6 @@ const char * m68000::effective_string()
 
     return ea;
 } //effective_string
-
-const char * m68000::effective_string2( uint16_t mval, uint16_t regval )
-{
-    uint16_t tmp_m = ea_mode;
-    uint16_t tmp_ea_reg = ea_reg;
-    ea_mode = mval;
-    ea_reg = regval;
-    const char * pea = effective_string();
-    ea_mode = tmp_m;
-    ea_reg = tmp_ea_reg;
-    return pea;
-} //effective_string2
 
 int32_t m68000::get_ea_displacement()
 {
@@ -445,10 +433,9 @@ static const char * movem_d0_a7( uint16_t x ) // 0..15 == d0..a7. post-increment
     return ac;
 } //movem_d0_a7
 
-void m68000::trace_state()
+void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint16_t op_size, uint16_t ea_mode, uint16_t ea_reg )
 {
     uint32_t save_pc = pc; // pc needs to move ahead for some cases of accumulating addressing modes.
-    uint16_t save_op_size = op_size; // op_size gets overridden for various instrutions.
     static const char * previous_symbol = 0;
     uint32_t offset;
     const char * symbol_name = emulator_symbol_lookup( pc, offset );
@@ -505,37 +492,37 @@ void m68000::trace_state()
                 pc += ( 2 == op_size ) ? 4 : 2;
                 if ( 1 == ea_mode ) // this is invalid on the 68000
                     unhandled();
-                tracer.Trace( "ori.%c #%u, %s\n", get_size(), val, effective_string() );
+                tracer.Trace( "ori.%c #%u, %s\n", get_size( op_size ), val, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 0xa == bits11_8 ) // eori
             {
                 uint32_t val = ( 2 == op_size ) ? getui32( pc + 2 ) : ( 1 == op_size ) ? getui16( pc + 2 ) : ( getui16( pc + 2 ) & 0xff );
                 pc += ( 2 == op_size ) ? 4 : 2;
-                tracer.Trace( "eori.%c #%u, %s\n", get_size(), val, effective_string() );
+                tracer.Trace( "eori.%c #%u, %s\n", get_size( op_size ), val, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 2 == bits11_8 ) // andi
             {
                 uint32_t val = ( 2 == op_size ) ? getui32( pc + 2 ) : ( 1 == op_size ) ? getui16( pc + 2 ) : ( getui16( pc + 2 ) & 0xff );
                 pc += ( 2 == op_size ) ? 4 : 2;
-                tracer.Trace( "andi.%c #%d, %s\n", get_size(), val, effective_string() );
+                tracer.Trace( "andi.%c #%d, %s\n", get_size( op_size ), val, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 0xc == bits11_8 ) // cmpi
             {
                 uint32_t val = ( 2 == op_size ) ? getui32( pc + 2 ) : ( 1 == op_size ) ? getui16( pc + 2 ) : ( getui16( pc + 2 ) & 0xff );
                 pc += ( 2 == op_size ) ? 4 : 2;
-                tracer.Trace( "cmpi.%c #%d, %s\n", get_size(), val, effective_string() );
+                tracer.Trace( "cmpi.%c #%d, %s\n", get_size( op_size ), val, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 4 == bits11_8 ) // subi
             {
                 uint32_t val = ( 2 == op_size ) ? getui32( pc + 2 ) : ( 1 == op_size ) ? getui16( pc + 2 ) : ( getui16( pc + 2 ) & 0xff );
                 pc += ( 2 == op_size ) ? 4 : 2;
-                tracer.Trace( "subi.%c #%d, %s\n", get_size(), val, effective_string() );
+                tracer.Trace( "subi.%c #%d, %s\n", get_size( op_size ), val, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 6 == bits11_8 ) // addi
             {
                 uint32_t val = ( 2 == op_size ) ? getui32( pc + 2 ) : ( 1 == op_size ) ? getui16( pc + 2 ) : ( getui16( pc + 2 ) & 0xff );
                 pc += ( 2 == op_size ) ? 4 : 2;
-                tracer.Trace( "addi.%c #%d, %s\n", get_size(), val, effective_string() );
+                tracer.Trace( "addi.%c #%d, %s\n", get_size( op_size ), val, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( opbit( 8 ) && 1 == ea_mode ) // movep
             {
@@ -549,12 +536,12 @@ void m68000::trace_state()
             {
                 pc += 2;
                 uint16_t bit_number = ( 0xff & getui16( pc ) );
-                tracer.Trace( "btst #%u, %s\n", bit_number, effective_string() );
+                tracer.Trace( "btst #%u, %s\n", bit_number, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 4 == op_mode ) // btst using register
             {
                 op_size = 2; // always 32-bit
-                tracer.Trace( "btst d%u, %s\n", op_reg, effective_string() );
+                tracer.Trace( "btst d%u, %s\n", op_reg, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 0x22 == bits11_6 ) // bclr using address
             {
@@ -562,30 +549,30 @@ void m68000::trace_state()
                 uint8_t bitnum = getui16( pc ) & 0xff;
                 bitnum %= ( 0 == ea_mode ) ? 32 : 8;
                 op_size = 0; // always a byte operation
-                tracer.Trace( "bclr.%c #%u, %s\n", ( 0 == ea_mode ) ? 'l' : 'b', bitnum, effective_string() );
+                tracer.Trace( "bclr.%c #%u, %s\n", ( 0 == ea_mode ) ? 'l' : 'b', bitnum, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 6 == op_mode ) // bclr using register
-                tracer.Trace( "bclr.%c d%u, %s\n", ( 0 == ea_mode ) ? 'l' : 'b', op_reg, effective_string() );
+                tracer.Trace( "bclr.%c d%u, %s\n", ( 0 == ea_mode ) ? 'l' : 'b', op_reg, effective_string( ea_mode, ea_reg, op_size ) );
             else if ( 0x21 == bits11_6 ) // bchg using address
             {
                 pc += 2;
                 uint8_t bitnum = getui16( pc ) & 0xff;
                 bitnum %= ( 0 == ea_mode ) ? 32 : 8;
                 op_size = 0; // always a byte operation
-                tracer.Trace( "bchg #%u, %s\n", bitnum, effective_string() );
+                tracer.Trace( "bchg #%u, %s\n", bitnum, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 5 == op_mode ) // bchg using rgister
-                tracer.Trace( "bchg d%u, %s\n", op_reg, effective_string() );
+                tracer.Trace( "bchg d%u, %s\n", op_reg, effective_string( ea_mode, ea_reg, op_size ) );
             else if ( 0x23 == bits11_6 ) // bset using address
             {
                 pc += 2;
                 uint8_t bitnum = getui16( pc ) & 0xff;
                 bitnum %= ( 0 == ea_mode ) ? 32 : 8;
                 op_size = 0; // always a byte operation
-                tracer.Trace( "bset #%u, %s\n", bitnum, effective_string() );
+                tracer.Trace( "bset #%u, %s\n", bitnum, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( 7 == op_mode ) // bset using register
-                tracer.Trace( "bset d%u, %s\n", op_reg, effective_string() );
+                tracer.Trace( "bset d%u, %s\n", op_reg, effective_string( ea_mode, ea_reg, op_size ) );
             else
                 unhandled();
             break;
@@ -597,12 +584,12 @@ void m68000::trace_state()
             uint16_t moves = opbits( 12, 2 );
             op_size = ( 1 == moves ) ? 0 : ( 3 == moves ) ? 1 : 2; // map moves to s
             if ( 1 == op_mode ) // movea.l or movea.w
-                tracer.Trace( "movea.%c %s, a%u\n", get_size(), effective_string(), op_reg );
+                tracer.Trace( "movea.%c %s, a%u\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ), op_reg );
             else // move.b / move.w / move.l
             {
-                const char * psrc = effective_string();
-                tracer.Trace( "move.%c %s", get_size(), psrc );
-                const char * pdst = effective_string2( op_mode, op_reg );
+                const char * psrc = effective_string( ea_mode, ea_reg, op_size );
+                tracer.Trace( "move.%c %s", get_size( op_size ), psrc );
+                const char * pdst = effective_string( op_mode, op_reg, op_size );
                 tracer.Trace( ", %s\n", pdst );
             }
             break;
@@ -636,26 +623,26 @@ void m68000::trace_state()
                 if ( 3 == bits11_6 ) // move from sr
                 {
                     op_size = 1;
-                    tracer.Trace( "move sr, %s\n", effective_string() );
+                    tracer.Trace( "move sr, %s\n", effective_string( ea_mode, ea_reg, op_size ) );
                 }
                 else if ( 0x13 == bits11_6 ) // move to ccr
                 {
                     op_size = 1;
-                    tracer.Trace( "move %s, ccr\n", effective_string() );
+                    tracer.Trace( "move %s, ccr\n", effective_string( ea_mode, ea_reg, op_size ) );
                 }
                 else if ( 0x1b == bits11_6 ) // move to sr
                 {
                     op_size = 1;
-                    tracer.Trace( "move %s, sr\n", effective_string() );
+                    tracer.Trace( "move %s, sr\n", effective_string( ea_mode, ea_reg, op_size ) );
                 }
                 else if ( 4 == bits11_8 ) // neg
-                    tracer.Trace( "neg.%c %s\n", get_size(), effective_string() );
+                    tracer.Trace( "neg.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 0xe4 == bits11_4 ) // trap
                     tracer.Trace( "trap %#u + 32 = %#u\n", op & 0xf, ( op & 0xf ) + 32 );
                 else if ( 0x11 == bits11_7 && 0 == ea_mode ) // ext
                     tracer.Trace( "ext.%c d%u\n", opbit( 6 ) ? 'l' : 'w', ea_reg );
                 else if ( 0xa == bits11_8 ) // tst
-                    tracer.Trace( "tst.%c, %s\n", get_size(), effective_string() );
+                    tracer.Trace( "tst.%c, %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 0x1ca == bits11_3 ) // link
                     tracer.Trace( "link a%u, #%d\n", ea_reg, (int32_t) (int16_t) getui16( pc + 2 ) );
                 else if ( 0x1cb == bits11_3 ) // unlk
@@ -663,15 +650,15 @@ void m68000::trace_state()
                 else if ( 0x21 == bits11_6 && 0 == ea_mode ) // swap
                     tracer.Trace( "swap d%u\n", ea_reg );
                 else if ( 0x21 == bits11_6 ) // pea
-                    tracer.Trace( "pea %s\n", effective_string() );
+                    tracer.Trace( "pea %s\n", effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 0x3a == bits11_6 ) // jsr
                 {
-                    tracer.Trace( "jsr %s  ;  ", effective_string() );
+                    tracer.Trace( "jsr %s  ;  ", effective_string( ea_mode, ea_reg, op_size ) );
                     uint8_t * pb = (uint8_t *) getmem( aregs[ 7 ] );
                     tracer.Trace( "%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x\n", pb[0], pb[1], pb[2], pb[3], pb[4], pb[5], pb[6], pb[7], pb[8], pb[9] );
                 }
                 else if ( 0x3b == bits11_6 ) // jmp
-                    tracer.Trace( "jmp %s\n", effective_string() );
+                    tracer.Trace( "jmp %s\n", effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 0x22 == ( 0x2e & bits11_6 ) ) // movem
                 {
                     bool memory_to_register = opbit( 10 );
@@ -685,34 +672,34 @@ void m68000::trace_state()
                     else if ( memory_to_register ) // list, ea   == memory to register
                     {
                         const char * pregs = movem_d0_a7( getui16( pc ) ); // control mode is always d0..a7 == 0..15
-                        tracer.Trace( "movem.%c %s, %s\n", size_c, effective_string(), pregs );
+                        tracer.Trace( "movem.%c %s, %s\n", size_c, effective_string( ea_mode, ea_reg, op_size ), pregs );
                     }
                     else // ea, list   == register to memory
                     {
                         const char * pregs = movem_d0_a7( getui16( pc ) ); // control mode is always d0..a7
-                        tracer.Trace( "movem.%c %s, %s\n", size_c, pregs, effective_string() );
+                        tracer.Trace( "movem.%c %s, %s\n", size_c, pregs, effective_string( ea_mode, ea_reg, op_size ) );
                     }
                 }
                 else if ( 7 == ( 7 & bits11_6 ) ) // lea
-                    tracer.Trace( "lea %s, a%u\n", effective_string(), op_reg );
+                    tracer.Trace( "lea %s, a%u\n", effective_string( ea_mode, ea_reg, op_size ), op_reg );
                 else if ( opbit( 8 ) && !opbit( 6 ) ) // chk
                 {
                     op_size = opbit( 7 ) ? 1 : 2;
-                    tracer.Trace( "chk.%c %s, d%u\n", opbit( 7 ) ? 'w' : 'l', effective_string(), op_reg );
+                    tracer.Trace( "chk.%c %s, d%u\n", opbit( 7 ) ? 'w' : 'l', effective_string( ea_mode, ea_reg, op_size ), op_reg );
                 }
                 else if ( 2 == bits11_8 ) // clr
-                    tracer.Trace( "clr.%c %s\n", get_size(), effective_string() ); // documentation is ambiguous, but apparently only .w is supported
+                    tracer.Trace( "clr.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) ); // documentation is ambiguous, but apparently only .w is supported
                 else if ( 0 == bits11_8 ) // negx
-                    tracer.Trace( "negx.%c %s\n", get_size(), effective_string() );
+                    tracer.Trace( "negx.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 6 == bits11_8 ) // not
-                    tracer.Trace( "not.%c %s\n", get_size(), effective_string() );
+                    tracer.Trace( "not.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 0x31 == bits11_6 ) // divul.l (68020+)
                 {
                     pc += 2;
                     uint16_t dr_dq = getui16( pc );
                     uint16_t dr = dr_dq & 7;
                     uint16_t dq = ( dr_dq >> 12 ) & 7;
-                    tracer.Trace( "divul.l %s, d%u:d%u\n", effective_string(), dr, dq );
+                    tracer.Trace( "divul.l %s, d%u:d%u\n", effective_string( ea_mode, ea_reg, op_size ), dr, dq );
                 }
                 else if ( 0xe6 == bits11_4 ) // move usp
                 {
@@ -724,10 +711,10 @@ void m68000::trace_state()
                 else if ( 0x20 == bits11_6 ) // nbcd
                 {
                     op_size = 0;
-                    tracer.Trace( "nbcd %s\n", effective_string() );
+                    tracer.Trace( "nbcd %s\n", effective_string( ea_mode, ea_reg, op_size ) );
                 }
                 else if ( 0x2b == bits11_6 ) // tas
-                    tracer.Trace( "tas %s\n", effective_string() );
+                    tracer.Trace( "tas %s\n", effective_string( ea_mode, ea_reg, op_size ) );
                 else
                     unhandled();
             }
@@ -745,21 +732,21 @@ void m68000::trace_state()
             {
                 uint16_t condition = opbits( 8, 4 );
                 op_size = 0; // size is always byte
-                tracer.Trace( "s%s %s\n", condition_string( condition ), effective_string() );
+                tracer.Trace( "s%s %s\n", condition_string( condition ), effective_string( ea_mode, ea_reg, op_size ) );
             }
             else if ( opbit( 8 ) ) // subq
             {
                 uint32_t data = op_reg;
                 if ( 0 == data )
                     data = 8;
-                tracer.Trace( "subq.%c #%u, %s\n", get_size(), data, effective_string() );
+                tracer.Trace( "subq.%c #%u, %s\n", get_size( op_size ), data, effective_string( ea_mode, ea_reg, op_size ) );
             }
             else // addq
             {
                 uint32_t data = op_reg;
                 if ( 0 == data )
                     data = 8;
-                tracer.Trace( "addq.%c #%u, %s\n", get_size(), data, effective_string() );
+                tracer.Trace( "addq.%c #%u, %s\n", get_size( op_size ), data, effective_string( ea_mode, ea_reg, op_size ) );
             }
             break;
         }
@@ -796,19 +783,19 @@ void m68000::trace_state()
             else if ( 3 == op_mode ) // divu
             {
                 op_size = 1; // word operation
-                tracer.Trace( "divu.w %s, d%u\n", effective_string(), op_reg );
+                tracer.Trace( "divu.w %s, d%u\n", effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else if ( 7 == op_mode ) // divs
             {
                 op_size = 1; // word operation
-                tracer.Trace( "divs.w %s, d%u\n", effective_string(), op_reg );
+                tracer.Trace( "divs.w %s, d%u\n", effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else // or
             {
                 if ( opbit( 8 ) )
-                    tracer.Trace( "or.%c d%u, %s\n", get_size(), op_reg, effective_string() );
+                    tracer.Trace( "or.%c d%u, %s\n", get_size( op_size ), op_reg, effective_string( ea_mode, ea_reg, op_size ) );
                 else
-                    tracer.Trace( "or.%c %s, d%u\n", get_size(), effective_string(), op_reg );
+                    tracer.Trace( "or.%c %s, d%u\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             break;
         }
@@ -817,21 +804,21 @@ void m68000::trace_state()
             if ( 3 == op_size ) // suba
             {
                 op_size = opbit( 8 ) ? 2 : 1;
-                tracer.Trace( "suba.%c %s, a%u\n", opbit( 8 ) ? 'l' : 'w', effective_string(), op_reg );
+                tracer.Trace( "suba.%c %s, a%u\n", opbit( 8 ) ? 'l' : 'w', effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else if ( 0 == opbits( 4, 2 ) && opbit( 8 ) ) // subx
             {
                 if ( opbit( 3 ) ) // true if both operands are memory with a register predecrement mode, false if both are d registers
-                    tracer.Trace( "subx.%c -(a%u), -(a%u)\n", get_size(), ea_reg, op_reg );
+                    tracer.Trace( "subx.%c -(a%u), -(a%u)\n", get_size( op_size ), ea_reg, op_reg );
                 else
-                    tracer.Trace( "subx.%c d%u, d%u\n", get_size(), ea_reg, op_reg );
+                    tracer.Trace( "subx.%c d%u, d%u\n", get_size( op_size ), ea_reg, op_reg );
             }
             else // sub
             {
                 if ( 0 == ( op_mode & 4 ) ) // // Dn - <ea> => Dn
-                    tracer.Trace( "sub.%c %s, d%u\n", get_size(), effective_string(), op_reg );
+                    tracer.Trace( "sub.%c %s, d%u\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ), op_reg );
                 else // <ea> - Dn => <ea>
-                    tracer.Trace( "sub.%c d%u, %s\n", get_size(), op_reg, effective_string() );
+                    tracer.Trace( "sub.%c d%u, %s\n", get_size( op_size ), op_reg, effective_string( ea_mode, ea_reg, op_size ) );
             }
             break;
         }
@@ -846,14 +833,14 @@ void m68000::trace_state()
             {
                 uint16_t bit8 = opbit( 8 );
                 op_size = bit8 ? 2 : 1;
-                tracer.Trace( "cmpa.%c %s, a%u\n", bit8 ? 'l' : 'w', effective_string(), op_reg );
+                tracer.Trace( "cmpa.%c %s, a%u\n", bit8 ? 'l' : 'w', effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else if ( op_mode <= 2 ) // cmp
-                tracer.Trace( "cmp.%c %s, d%u\n", ( 0 == op_mode ) ? 'b' : ( 1 == op_mode ) ? 'w' : 'l', effective_string(), op_reg );
+                tracer.Trace( "cmp.%c %s, d%u\n", ( 0 == op_mode ) ? 'b' : ( 1 == op_mode ) ? 'w' : 'l', effective_string( ea_mode, ea_reg, op_size ), op_reg );
             else if ( 1 == ea_mode ) // cmpm
-                tracer.Trace( "cmpm.%c (a%u)+, (a%u)+\n", get_size(), ea_reg, op_reg );
+                tracer.Trace( "cmpm.%c (a%u)+, (a%u)+\n", get_size( op_size ), ea_reg, op_reg );
             else // eor
-                tracer.Trace( "eor.%c d%u, %s\n", get_size(), op_reg, effective_string() );
+                tracer.Trace( "eor.%c d%u, %s\n", get_size( op_size ), op_reg, effective_string( ea_mode, ea_reg, op_size ) );
             break;
         }
         case 0xc: // mulu / muls / abcd / exg / and
@@ -871,12 +858,12 @@ void m68000::trace_state()
             else if ( 3 == op_mode ) // mulu
             {
                 op_size = 1;
-                tracer.Trace( "mulu.w %s, d%u\n", effective_string(), op_reg );
+                tracer.Trace( "mulu.w %s, d%u\n", effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else if ( 7 == op_mode ) // muls
             {
                 op_size = 1;
-                tracer.Trace( "muls.w %s, d%u\n", effective_string(), op_reg );
+                tracer.Trace( "muls.w %s, d%u\n", effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else if ( bit8 && 0 == bits5_4 ) // exg
             {
@@ -893,9 +880,9 @@ void m68000::trace_state()
             else // and
             {
                 if ( bit8 )
-                    tracer.Trace( "and.%c d%u, %s\n", get_size(), op_reg, effective_string() );
+                    tracer.Trace( "and.%c d%u, %s\n", get_size( op_size ), op_reg, effective_string( ea_mode, ea_reg, op_size ) );
                 else
-                    tracer.Trace( "and.%c %s, d%u\n", get_size(), effective_string(), op_reg );
+                    tracer.Trace( "and.%c %s, d%u\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             break;
         }
@@ -904,21 +891,21 @@ void m68000::trace_state()
             if ( 3 == op_size ) // adda
             {
                 op_size = opbit( 8 ) ? 2 : 1;
-                tracer.Trace( "adda.%c %s, a%u\n", opbit( 8 ) ? 'l' : 'w', effective_string(), op_reg );
+                tracer.Trace( "adda.%c %s, a%u\n", opbit( 8 ) ? 'l' : 'w', effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             else if ( 0 == opbits( 4, 2 ) && opbit( 8 ) ) // addx
             {
                 if ( opbit( 3 ) ) // true if both operands are memory with a register predecrement mode, false if both are d registers
-                    tracer.Trace( "addx.%c -(a%u), -(a%u)\n", get_size(), ea_reg, op_reg );
+                    tracer.Trace( "addx.%c -(a%u), -(a%u)\n", get_size( op_size ), ea_reg, op_reg );
                 else
-                    tracer.Trace( "addx.%c d%u, d%u\n", get_size(), ea_reg, op_reg );
+                    tracer.Trace( "addx.%c d%u, d%u\n", get_size( op_size ), ea_reg, op_reg );
             }
             else // add
             {
                 if ( 0 != ( op_mode & 4 ) ) // Dn + <ea> => ea
-                    tracer.Trace( "add.%c d%u, %s\n", get_size(), op_reg, effective_string() );
+                    tracer.Trace( "add.%c d%u, %s\n", get_size( op_size ), op_reg, effective_string( ea_mode, ea_reg, op_size ) );
                 else // <ea> + Dn => Dn
-                    tracer.Trace( "add.%c %s, d%u\n", get_size(), effective_string(), op_reg );
+                    tracer.Trace( "add.%c %s, d%u\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ), op_reg );
             }
             break;
         }
@@ -927,13 +914,13 @@ void m68000::trace_state()
             char cdir = opbit( 8 ) ? 'l' : 'r';
 
             if ( 0 == op_reg && 3 == op_size ) // ASd memory
-                tracer.Trace( "as%c.w %s\n", cdir, effective_string() );
+                tracer.Trace( "as%c.w %s\n", cdir, effective_string( ea_mode, ea_reg, op_size ) );
             else if ( 1 == op_reg && 3 == op_size ) // LSd memory
-                tracer.Trace( "ls%c.w %s\n", cdir, effective_string() );
+                tracer.Trace( "ls%c.w %s\n", cdir, effective_string( ea_mode, ea_reg, op_size ) );
             else if ( 2 == op_reg && 3 == op_size ) // ROXd memory
-                tracer.Trace( "rox%c.w %s\n", cdir, effective_string() );
+                tracer.Trace( "rox%c.w %s\n", cdir, effective_string( ea_mode, ea_reg, op_size ) );
             else if ( 3 == op_reg && 3 == op_size ) // ROd memory
-                tracer.Trace( "ro%c.w %s\n", cdir, effective_string() );
+                tracer.Trace( "ro%c.w %s\n", cdir, effective_string( ea_mode, ea_reg, op_size ) );
             else
             {
                 uint16_t bits4_3 = opbits( 3, 2 );
@@ -949,11 +936,11 @@ void m68000::trace_state()
                     shift_type = "ro";
 
                 if ( opbit( 5 ) )
-                    tracer.Trace( "%s%c.%c d%u, d%u\n", shift_type, cdir, get_size(), op_reg, ea_reg );
+                    tracer.Trace( "%s%c.%c d%u, d%u\n", shift_type, cdir, get_size( op_size ), op_reg, ea_reg );
                 else // immediate
                 {
                     uint16_t shift = ( 0 == op_reg ) ? 8 : op_reg; // only used if is_imm
-                    tracer.Trace( "%s%c.%c #%u, d%u\n", shift_type, cdir, get_size(), shift, ea_reg );
+                    tracer.Trace( "%s%c.%c #%u, d%u\n", shift_type, cdir, get_size( op_size ), shift, ea_reg );
                 }
             }
             break;
@@ -970,7 +957,6 @@ void m68000::trace_state()
     //tracer.Trace( "28408c0: " ); tracer.TraceBinaryData( getmem( 0x28408c0 ), 4, 4 );
 
     pc = save_pc;
-    op_size = save_op_size;
 } //trace_state
 
 template < typename T, typename W > inline void m68000::set_flags( T a, T b, T result, W result_wide, bool setx, bool xbehavior, bool addition )
@@ -1388,12 +1374,7 @@ uint64_t m68000::run()
             }
 
             if ( g_State & stateTraceInstructions )
-            {
-                // The disassembler needs a snapshot only when tracing.
-                this->hi4 = hi4; this->ea_reg = ea_reg; this->ea_mode = ea_mode;
-                this->op_mode = op_mode; this->op_size = op_size; this->op_reg = op_reg;
-                trace_state();
-            }
+                trace_state( hi4, op_reg, op_mode, op_size, ea_mode, ea_reg );
         }
 
         instructions++;      // 2.6% of runtime
