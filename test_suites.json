@@ -262,7 +262,8 @@
             {
               "kind": "legacy",
               "folders": "cpm mtpascal cb68 cpmcv11 cpmcv12 svspas svsfor forth83",
-              "phase": 2
+              "phase": 2,
+              "serial": false
             }
           ]
         },
@@ -323,7 +324,9 @@
             {
               "kind": "script",
               "script": "runall",
-              "transcript": "test_elfto68k.txt"
+              "transcript": "test_elfto68k.txt",
+              "serial": false,
+              "priority": 100
             }
           ]
         },
@@ -334,7 +337,9 @@
             {
               "kind": "script",
               "script": "runall",
-              "transcript": "test_aztec.txt"
+              "transcript": "test_aztec.txt",
+              "serial": false,
+              "priority": 20
             }
           ]
         },
@@ -345,7 +350,9 @@
             {
               "kind": "script",
               "script": "runall",
-              "transcript": "test_aztec.txt"
+              "transcript": "test_aztec.txt",
+              "serial": false,
+              "priority": 10
             }
           ]
         }
@@ -378,7 +385,9 @@
         {
           "path": "aztec68k/tests/test_aztec.txt",
           "baseline": "aztec68k/tests/baseline_test_aztec.txt",
-          "ignore_lines": ["symto68k\\.cxx\\s*"],
+          "ignore_lines": [
+            "symto68k\\.cxx\\s*"
+          ],
           "suites": [
             "aztec"
           ],
@@ -387,7 +396,9 @@
         {
           "path": "aztec68k_5.2a/tests/test_aztec.txt",
           "baseline": "aztec68k_5.2a/tests/baseline_test_aztec.txt",
-          "ignore_lines": ["symto68k\\.cxx\\s*"],
+          "ignore_lines": [
+            "symto68k\\.cxx\\s*"
+          ],
           "suites": [
             "aztec52"
           ],
@@ -395,7 +406,130 @@
         }
       ],
       "nested": "c_tests/m68",
-      "heap": 180
+      "heap": 180,
+      "scheduling": {
+        "filesystem_readers": [
+          "ff"
+        ],
+        "filesystem_writers": {
+          "trw": [
+            "trw.dat"
+          ],
+          "trw2": [
+            "trw2.dat"
+          ],
+          "tdir": [
+            "tdir_testfolder"
+          ],
+          "fileops": [
+            "fileops.dat"
+          ],
+          "fopentst": [
+            "fopentst.txt"
+          ],
+          "trename": [
+            "trenameA.txt",
+            "trenameB.txt"
+          ],
+          "ba": [
+            "basic-codegen"
+          ],
+          "mysort": [
+            "sorted.txt"
+          ],
+          "tfo": [
+            "tfo.txt"
+          ],
+          "ba-codegen-6": [
+            "basic-codegen"
+          ],
+          "ba-codegen-8": [
+            "basic-codegen"
+          ],
+          "ba-codegen-a": [
+            "basic-codegen"
+          ],
+          "ba-codegen-d": [
+            "basic-codegen"
+          ],
+          "ba-codegen-3": [
+            "basic-codegen"
+          ],
+          "ba-codegen-i": [
+            "basic-codegen"
+          ],
+          "ba-codegen-I": [
+            "basic-codegen"
+          ],
+          "ba-codegen-m": [
+            "basic-codegen"
+          ],
+          "ba-codegen-o": [
+            "basic-codegen"
+          ],
+          "ba-codegen-r": [
+            "basic-codegen"
+          ],
+          "ba-codegen-x": [
+            "basic-codegen"
+          ],
+          "cpm": [
+            "legacy/cpm",
+            "basic-codegen"
+          ],
+          "mtpascal": [
+            "legacy/mtpascal"
+          ],
+          "cb68": [
+            "legacy/cb68"
+          ],
+          "cpmcv11": [
+            "legacy/cpmcv11"
+          ],
+          "cpmcv12": [
+            "legacy/cpmcv12"
+          ],
+          "svspas": [
+            "legacy/svspas"
+          ],
+          "svsfor": [
+            "legacy/svsfor"
+          ],
+          "forth83": [
+            "legacy/forth83"
+          ],
+          "nested-cpm": [
+            "legacy/cpm"
+          ],
+          "elfto68k": [
+            "elfto68k"
+          ],
+          "aztec": [
+            "aztec68k/tests"
+          ],
+          "aztec52": [
+            "aztec68k_5.2a/tests"
+          ]
+        },
+        "parallel_apps": [
+          "glob",
+          "tmmap",
+          "ttime",
+          "lenum",
+          "tgets",
+          "sleeptm",
+          "an",
+          "targs-extra",
+          "nested-elf",
+          "com"
+        ],
+        "combine_outputs": true,
+        "start_first_suites": [
+          "elfto68k",
+          "aztec",
+          "aztec52"
+        ]
+      }
     }
   }
 }

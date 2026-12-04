@@ -8,9 +8,11 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
+from unittest import mock
 
 RUNNER = Path(__file__).resolve().parent / 'runall.py'
 if not RUNNER.is_file(): RUNNER = RUNNER.parent.parent / 'runall.py'
@@ -118,6 +120,7 @@ class RunnerTests(unittest.TestCase):
 
     def test_parallel_workers_ordered_output_and_exclusive_barrier(self):
         first = self.script('first.py', '''from pathlib import Path
+import threading
 import time
 Path('first.started').touch()
 end=time.monotonic()+3
@@ -135,6 +138,232 @@ print('first')
         self.assertEqual([r['name'] for r in results], ['first','second','barrier','last'])
         self.assertTrue(all(r['status']=='passed' for r in results), results)
         self.assertEqual(''.join(r['stdout'] for r in results), 'first\nfirst\nsecond\nsecond\nbarrier\nbarrier\nlast\nlast\n')
+
+    def test_resource_blocked_writer_does_not_occupy_worker(self):
+        first_started = threading.Event()
+        cpu_done = threading.Event()
+        first_done = threading.Event()
+        def run(case):
+            if case.name == 'first':
+                first_started.set()
+                self.assertTrue(cpu_done.wait(3), 'Independent CPU job was blocked by a queued writer')
+                first_done.set()
+            elif case.name == 'second':
+                self.assertTrue(first_done.is_set(), 'Conflicting writers overlapped')
+            else:
+                self.assertTrue(first_started.wait(3))
+                self.assertFalse(first_done.is_set())
+                cpu_done.set()
+            return {'name': case.name, 'status': 'passed', 'stdout': case.name + '\n'}
+        cases = [m.Case('first', 'c', writes=('fs',)),
+                 m.Case('second', 'c', writes=('fs',)), m.Case('cpu', 'c')]
+        results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+        self.assertEqual([r['name'] for r in results], ['first', 'second', 'cpu'])
+
+    def test_resource_readers_overlap_without_overtaking_writer(self):
+        started = {name: threading.Event() for name in ['read1', 'read2']}
+        done = {name: threading.Event() for name in ['read1', 'read2', 'writer']}
+        def run(case):
+            name = case.name
+            if name in started:
+                started[name].set()
+                other = 'read2' if name == 'read1' else 'read1'
+                self.assertTrue(started[other].wait(3), 'Readers did not overlap')
+                done[name].set()
+            elif name == 'writer':
+                self.assertTrue(done['read1'].is_set() and done['read2'].is_set())
+                done['writer'].set()
+            else:
+                self.assertTrue(done['writer'].is_set(), 'Reader overtook the waiting writer')
+            return {'name': name, 'status': 'passed'}
+        cases = [m.Case('read1', 'c', reads=('fs',)), m.Case('read2', 'c', reads=('fs',)),
+                 m.Case('writer', 'c', writes=('fs',)), m.Case('read3', 'c', reads=('fs',))]
+        results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 3)
+        self.assertEqual([r['name'] for r in results], [c.name for c in cases])
+
+    def test_resource_policy_is_opt_in_and_timing_stays_exclusive(self):
+        config = {'name': 'x64os', 'outputs': [{'suites': ['c']}], 'suites': [
+            {'id': 'c', 'segments': [{'kind': 'matrix', 'apps': 'glob trw ff sleeptm',
+                                    'binary': '{app}', 'label': '{app}'}]}]}
+        original = m.make_cases(config, self.root)
+        self.assertTrue(all(c.serial for c in original))
+        config['scheduling'] = {'parallel_apps': ['glob'], 'filesystem_writers': ['trw'],
+                                'filesystem_readers': ['ff'], 'timing_apps': ['sleeptm']}
+        glob, writer, reader, timer = m.make_cases(config, self.root)
+        self.assertFalse(glob.serial)
+        self.assertEqual(writer.writes, ('filesystem',))
+        self.assertEqual(reader.reads, ('filesystem',))
+        self.assertFalse(writer.serial or reader.serial)
+        self.assertTrue(timer.serial and timer.timing)
+        config['suites'][0]['segments'][0]['serial'] = True
+        forced = m.make_cases(config, self.root)
+        self.assertTrue(all(c.serial and not c.reads and not c.writes for c in forced))
+
+    def test_script_resources_require_explicit_opt_in(self):
+        config = {'name': 'm68', 'outputs': [{'suites': ['legacy']}], 'suites': [
+            {'id': 'legacy', 'segments': [{'kind': 'legacy', 'folders': 'cpm cb68'}]}],
+            'scheduling': {'filesystem_writers': {'cpm': ['cpm', 'basic-codegen'],
+                                                'cb68': ['cb68']}}}
+        self.assertTrue(all(case.serial for case in m.make_cases(config, self.root)))
+        segment = config['suites'][0]['segments'][0]
+        segment['serial'] = False
+        cpm, cb68 = m.make_cases(config, self.root)
+        self.assertFalse(cpm.serial or cb68.serial)
+        self.assertFalse(m.resource_conflict(cpm, cb68))
+        basic = m.Case('ba', 'c', writes=('basic-codegen',))
+        nested = m.Case('nested-cpm', 'recursive', writes=('cpm',))
+        self.assertTrue(m.resource_conflict(cpm, basic))
+        self.assertTrue(m.resource_conflict(cpm, nested))
+        self.assertEqual([step.script for step in cpm.steps], ['mall', 'runall'])
+        segment['serial'] = True
+        self.assertTrue(all(case.serial for case in m.make_cases(config, self.root)))
+
+    def test_priority_starts_independent_long_job_first(self):
+        order = []
+        def run(case):
+            order.append(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('short', 'c'), m.Case('long', 'build', priority=100)]
+        results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 1)
+        self.assertEqual(order, ['long', 'short'])
+        self.assertEqual([r['name'] for r in results], ['short', 'long'])
+
+    def test_priority_preserves_conflicts_and_explicit_barriers(self):
+        order = []
+        def run(case):
+            order.append(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('writer', 'c', writes=('fs',)),
+                 m.Case('reader', 'c', reads=('fs',), priority=100),
+                 m.Case('barrier', 'c', serial=True),
+                 m.Case('later', 'c', priority=200)]
+        m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 1)
+        self.assertEqual(order, ['writer', 'reader', 'barrier', 'later'])
+
+    def test_combined_outputs_overlap_and_keep_separate_transcripts(self):
+        config = self.config()
+        profile = config['profiles']['demo']
+        profile['scheduling'] = {'combine_outputs': True, 'start_first_suites': ['build']}
+        profile['suites'] = [
+            {'id': 'c', 'segments': [{'kind': 'once', 'name': 'short',
+             'binary': 'short.py', 'serial': False}]},
+            {'id': 'build', 'segments': [{'kind': 'once', 'name': 'long',
+             'binary': 'long.py', 'serial': False, 'priority': 100}]}]
+        profile['outputs'] = [
+            {'path': 'short.txt', 'baseline': 'unused', 'suites': ['c']},
+            {'path': 'long.txt', 'baseline': 'unused', 'suites': ['build']}]
+        (self.root/'test_suites.json').write_text(json.dumps(config))
+        self.script('short.py', "from pathlib import Path\nimport time\np=Path('long.started')\nend=time.monotonic()+2\nwhile not p.exists() and time.monotonic()<end: time.sleep(.01)\nassert p.exists()\nPath('short.done').touch()\nprint('short result')\n")
+        self.script('long.py', "from pathlib import Path\nimport time\nPath('long.started').touch()\np=Path('short.done')\nend=time.monotonic()+2\nwhile not p.exists() and time.monotonic()<end: time.sleep(.01)\nassert p.exists()\nprint('long result')\n")
+        code, output = self.invoke('-j', '2', '--no-compare')
+        self.assertEqual(code, 0, output)
+        short = (self.root/'output/short.txt').read_text()
+        long = (self.root/'output/long.txt').read_text()
+        self.assertIn('short result', short)
+        self.assertNotIn('long result', short)
+        self.assertIn('long result', long)
+        self.assertNotIn('short result', long)
+        report = json.loads((self.root/'output/runall_results.json').read_text())
+        self.assertEqual([r['name'] for r in report['results']], ['short', 'long'])
+
+    def test_early_suite_finishes_before_later_directory_reader(self):
+        config = self.config()
+        profile = config['profiles']['demo']
+        profile['scheduling'] = {'combine_outputs': True, 'start_first_suites': ['build'],
+                                 'filesystem_readers': ['scan'],
+                                 'filesystem_writers': {'build': ['build-folder']}}
+        profile['suites'] = [
+            {'id': 'c', 'segments': [{'kind': 'once', 'name': 'scan', 'binary': 'scan.py'}]},
+            {'id': 'build', 'segments': [{'kind': 'once', 'name': 'build', 'binary': 'build.py'}]}]
+        profile['outputs'] = [
+            {'path': 'scan.txt', 'baseline': 'unused', 'suites': ['c']},
+            {'path': 'build.txt', 'baseline': 'unused', 'suites': ['build']}]
+        (self.root/'test_suites.json').write_text(json.dumps(config))
+        self.script('build.py', "from pathlib import Path\nPath('built').touch()\nprint('built')\n")
+        self.script('scan.py', "from pathlib import Path\nassert Path('built').exists()\nprint('scanned')\n")
+        code, output = self.invoke('-j', '2', '--no-compare')
+        self.assertEqual(code, 0, output)
+        report = json.loads((self.root/'output/runall_results.json').read_text())
+        self.assertEqual([r['name'] for r in report['results']], ['scan', 'build'])
+
+    def test_sleep_tests_have_no_scheduling_barrier(self):
+        config = json.loads((Path(m.__file__).parent / 'test_suites.json').read_text())
+        for profile in config['profiles'].values():
+            cases = [case for case in m.make_cases(profile, self.root) if case.app == 'sleeptm']
+            self.assertTrue(cases)
+            self.assertTrue(all(not (case.serial or case.timing or case.reads or case.writes)
+                                for case in cases))
+
+    def test_timing_jobs_run_alone_after_parallel_work(self):
+        finished = set()
+        active = set()
+        lock = threading.Lock()
+        def run(case):
+            with lock:
+                if case.timing:
+                    self.assertFalse(active, 'Timing test overlapped other work')
+                    self.assertIn('late', finished)
+                active.add(case.name)
+            with lock:
+                active.remove(case.name)
+                finished.add(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('early', 'c'), m.Case('timer', 'c', serial=True, timing=True),
+                 m.Case('late', 'c')]
+        results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+        self.assertEqual([r['name'] for r in results], ['early', 'timer', 'late'])
+
+    def test_timing_jobs_do_not_cross_explicit_barriers(self):
+        finished = set()
+        def run(case):
+            if case.name == 'barrier':
+                self.assertEqual(finished, {'timer'})
+            if case.name == 'late':
+                self.assertIn('barrier', finished)
+            finished.add(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('timer', 'c', serial=True, timing=True),
+                 m.Case('barrier', 'c', serial=True), m.Case('late', 'c')]
+        m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+
+    def test_skipped_terminal_case_does_not_drain_pool(self):
+        cpu_done = threading.Event()
+        first_started = threading.Event()
+        def run(case):
+            if case.terminal:
+                return {'name': case.name, 'status': 'skipped', 'reason': 'Requires an interactive terminal'}
+            if case.name == 'early':
+                first_started.set()
+                self.assertTrue(cpu_done.wait(3), 'Skipped terminal case drained the pool')
+            else:
+                self.assertTrue(first_started.wait(3))
+                cpu_done.set()
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('early', 'c'), m.Case('terminal', 'c', terminal=True, serial=True),
+                 m.Case('late', 'c')]
+        with mock.patch.object(sys.stdin, 'isatty', return_value=False):
+            results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+        self.assertEqual([r['name'] for r in results], ['early', 'terminal', 'late'])
+
+    def test_independent_fixture_writers_overlap(self):
+        started = {name: threading.Event() for name in ['trw', 'trw2']}
+        def run(case):
+            started[case.name].set()
+            other = 'trw2' if case.name == 'trw' else 'trw'
+            self.assertTrue(started[other].wait(3), 'Independent fixtures were serialized')
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('trw', 'c', writes=('trw.dat',)),
+                 m.Case('trw2', 'c', writes=('trw2.dat',))]
+        m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+        config = {'name': 'x64os', 'outputs': [{'suites': ['c']}], 'suites': [
+            {'id': 'c', 'segments': [{'kind': 'matrix', 'apps': 'trw trw2 ff',
+                                    'binary': '{app}', 'label': '{app}'}]}],
+            'scheduling': {'filesystem_writers': {'trw': ['trw.dat'], 'trw2': ['trw2.dat']},
+                           'filesystem_readers': ['ff']}}
+        first, second, scanner = m.make_cases(config, self.root)
+        self.assertFalse(m.resource_conflict(first, second))
+        self.assertTrue(m.resource_conflict(first, scanner))
+        self.assertTrue(m.resource_conflict(second, scanner))
 
     def test_serial_and_parallel_transcripts_identical(self):
         code = self.script('echo.py', "import sys,time\ntime.sleep(float(sys.argv[1]))\nprint(sys.argv[2])\n")

@@ -31,7 +31,7 @@ if [ "$_m68runcmd" = "" ]; then
 fi
 
 if [ "$2" == "" ]; then
-    optflags="2"
+    optflags="1"
 else
     optflags=$2
 fi
@@ -76,7 +76,13 @@ do
   echo building $arg
   echo building $arg >>$outputfile
   cp ../c_tests/$arg.c . >/dev/null
-  ./mt.sh $arg $optflags $gccver >>$outputfile
+  # GCC 8.2's xfgnulib converts LDBL_MIN to 2 when comparing long doubles.
+  # At -O1 ttypes reaches that broken runtime path; -O2 inlines it away.
+  app_optflags=$optflags
+  if [ "$arg" = "ttypes" ] && [ "$gccver" = "8.2.0" ] && [ "$optflags" = "1" ]; then
+    app_optflags=2
+  fi
+  ./mt.sh $arg $app_optflags $gccver >>$outputfile
   echo running $arg
   echo running $arg >>$outputfile
   argu=$(tr '[a-z]' '[A-Z]' <<< $arg)

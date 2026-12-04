@@ -38,7 +38,7 @@ if "%_M68runcmd%" == "" (
     set _M68runcmd=..\m68
 )
 
-if "%1" == "" (set _optflag=2) else (set _optflag=%1)
+if "%1" == "" (set _optflag=1) else (set _optflag=%1)
 
 rem note that ttypes.c produces difference results for gcc 8.2.0 vs gcc 13.2.0
 if "%2" == "" (set _gccver=8.2.0) else (set _gccver=%2)
@@ -69,7 +69,13 @@ set _clist=hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao ^
     echo building %%a
     echo building %%a >>%outputfile%
     copy ..\c_tests\%%a.c . >nul
-    call mt.bat %%a %_optflag% %_gccver% >>%outputfile%
+    rem GCC 8.2 xfgnulib mishandles LDBL_MIN in out-of-line comparisons.
+    rem Keep ttypes at -O2 so its long-double clamp is inlined.
+    if "%%a-%_gccver%-%_optflag%"=="ttypes-8.2.0-1" (
+        call mt.bat %%a 2 %_gccver% >>%outputfile%
+    ) else (
+        call mt.bat %%a %_optflag% %_gccver% >>%outputfile%
+    )
     echo running %%a
     echo running %%a >>%outputfile%
     %_M68runcmd% %%a.68K >>%outputfile%

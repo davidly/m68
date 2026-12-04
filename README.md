@@ -225,7 +225,7 @@ for opt in 0 1 2 3 fast; do
 done
 ```
 
-The C test outputs are `c_tests/<name>.elf`. `elfto68k` has separate builds and CP/M tests; its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. Historical output comparisons can include host-, compiler-, and timing-dependent differences.
+The C test outputs are `c_tests/<name>.elf`. `elfto68k` has separate builds and CP/M tests; its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. The converted suite defaults to `-O1` (also in `runall.bat`) to reduce build time. With GCC 8.2.0, `ttypes` retains `-O2`: the compiler's `xfgnulib` mishandles conversion of `LDBL_MIN` to `double`, affecting out-of-line long-double comparisons at `-O1`. Inlining at `-O2` avoids that path; the incorrect numeric output is not accepted into the baseline. An explicit optimization argument still selects the suite level, subject to this `-O1` exception. Historical output comparisons can include host-, compiler-, and timing-dependent differences.
 
 
 ## Parallel regression tests
@@ -249,11 +249,22 @@ repository's suites. The identical `runall.py` engine is vendored in each emulat
 repository so normal testing needs no sibling checkout or Python packages.
 
 The default worker count is the smaller of eight and the CPU count. Output is
-collected in the original test order, regardless of completion order. Tests that
-write shared fixtures, enumerate directories, use the terminal, or measure time
-run exclusively between parallel batches. Interactive terminal tests are reported
-as skipped when standard input is not a terminal. A checkout lock prevents two
-runners from modifying the same fixtures simultaneously.
+collected in the original test order, regardless of completion order. The
+`scheduling` policies in `test_suites.json` identify filesystem readers, writers,
+and tests that can run freely. Writers that share a fixture group retain their
+original order. Different fixture groups (for example `trw.dat`, `trw2.dat`, and
+`sorted.txt`) can overlap, as can unrelated CPU tests. Directory scanners read
+all fixture groups and exclude writers, while other readers can overlap them.
+Waiting for a resource does not occupy a worker, so the scheduler can run
+independent tests further down the queue.
+
+`sleeptm` runs in parallel: its busy loop stops after elapsed wall time, so it
+does not require a dedicated core. Explicit barriers and interactive terminal
+tests still drain the pool. Scripts retain a global barrier unless their segment
+explicitly sets `serial: false` and has an audited scheduling policy.
+Noninteractive terminal tests are skipped without draining it. A checkout lock
+prevents two runners from modifying the same fixtures simultaneously. `--list` shows resource constraints and global barriers.
+Profiles without an audited scheduling policy retain the conservative legacy behavior.
 
 The original transcript filenames and baselines are retained. Each transcript
 also has a `.stderr` companion, and mismatches produce a `.diff`. A JSON results
@@ -296,8 +307,10 @@ be checked without building guest programs:
 python3 -m unittest discover -s tests -p test_runall.py
 ```
 
-The legacy compiler suites (such as CP/M and Pascal) remain exclusive jobs that
-invoke their existing platform-specific build/run scripts. Those subordinate
+The legacy compiler suites (such as CP/M and Pascal) run as jobs that
+invoke their existing platform-specific build/run scripts. Each folder's build/run
+sequence stays together, while different folders can run in parallel. CP/M also
+locks the shared BASIC code-generation output and its nested test binary. Those subordinate
 scripts retain their existing compiler and utility dependencies; the Python
 runner consolidates the emulator-level orchestration, not those build systems.
 
@@ -316,8 +329,14 @@ exit argument. After building m68, run the shutdown regression tests with
 
 The overall Python runner includes `elfto68k/runall.sh`,
 `aztec68k/tests/runall.sh`, and `aztec68k_5.2a/tests/runall.sh` (their `.bat`
-counterparts on Windows). Each is an exclusive build-and-test job, in addition
-to the existing legacy compiler suites. To run just these additions:
+counterparts on Windows). Each build/run sequence locks its own directory and
+can overlap the other suites. All output groups share one worker queue;
+The audited `start_first_suites` policy moves these build suites ahead of the
+main tests, with `elfto68k` first. This also lets directory scans see their
+completed filesystem state. `elfto68k` has the highest scheduling priority.
+Priorities apply only to independent jobs: shared-file ordering and explicit
+barriers remain enforced. Transcript and report ordering stay unchanged.
+`--list` displays priorities. To run just these additions:
 
 ```sh
 python3 runall.py --suite elfto68k --suite aztec --suite aztec52
