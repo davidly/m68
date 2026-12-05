@@ -144,11 +144,6 @@ struct m68000
         #endif
     } //getmem
 
-    uint32_t host_to_vm_address( void * p )
-    {
-        return (uint32_t) ( (uint8_t *) p - mem + base );
-    } //host_to_vm_address
-
     bool is_address_valid( uint32_t offset )
     {
         uint8_t * r = membase + offset;
@@ -189,7 +184,6 @@ private:
     uint32_t stack_size;
     uint32_t stack_top;
     uint32_t mem_size;
-    uint64_t cycles_so_far;                        // just an instruction count for now
     bool enforce_pc_sp_constraints;                // after bdos 57 all bets are off for what's legal for pc and sp
 
     inline void perhaps_restore_usermode_state()
@@ -268,7 +262,6 @@ private:
     uint16_t effective_value16( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
     uint32_t effective_value32( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
     uint32_t effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
-    uint32_t effective_address2( uint16_t m, uint16_t reg, uint16_t op_size );
     const char * effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
     int32_t decode_ea_displacement( bool & is_a, bool & is_l, uint16_t & Xn );
     int32_t get_ea_displacement();

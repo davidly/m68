@@ -20,6 +20,7 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <limits.h>
+#include <utility>
 
 #include <djltrace.hxx>
 
@@ -69,9 +70,7 @@ static inline uint16_t get_bits16( uint16_t x, uint16_t lowbit, uint16_t len )
     return ( val & ( ( 1 << len ) - 1 ) );
 } //get_bits16
 
-static inline bool sign8( uint8_t b ) { return( 0 != ( 0x80 & b ) ); }
 static inline bool sign16( uint16_t w ) { return( 0 != ( 0x8000 & w ) ); }
-static inline bool sign32( uint32_t l ) { return( 0 != ( 0x80000000 & l ) ); }
 
 static inline uint32_t address_register_delta( uint16_t reg, uint16_t size )
 {
@@ -320,11 +319,6 @@ uint32_t m68000::effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t 
 
     assume_false;
 } //effective_address
-
-uint32_t m68000::effective_address2( uint16_t mval, uint16_t regval, uint16_t op_size )
-{
-    return effective_address( mval, regval, op_size );
-} //effective_address2
 
 inline uint32_t m68000::effective_value32( uint16_t ea_mode, uint16_t ea_reg, uint32_t x )
 {
@@ -1303,8 +1297,6 @@ void m68000::unhandled()
     emulator_hard_termination( *this, "opcode not handled:", op ); // there won't be a a handler for gcc apps so terminate
 } //unhandled
 
-template < typename T > inline void do_swap( T & a, T & b ) { T tmp = a; a = b; b = tmp; }
-
 uint64_t m68000::run()
 {
     tracer.Trace( "code at pc %x:\n", pc );
@@ -1896,36 +1888,21 @@ uint64_t m68000::run()
                         if ( 0 == op_size )
                         {
                             uint8_t src = effective_value8( ea_mode, ea_reg, address );
-                            uint32_t dst = effective_address2( op_mode, op_reg, op_size );
+                            uint32_t dst = effective_address( op_mode, op_reg, op_size );
                             setui8( dst, src );
                             set_nzcv8( src );
-#if 0
-                            // enormous hack. The gcc clib I'm using writes to 0xffffc when it wants to output a character to stdout
-                            if ( 0xffffc == dst )
-                            {
-                                uint32_t save0 = dregs[ 0 ].l;
-                                uint32_t save7 = dregs[ 7 ].l;
-
-                                dregs[ 1 ].l = src; // the character to print
-                                dregs[ 0 ].l = 0x2007; // emulator syscall to emit a character
-                                emulator_invoke_svc( *this );
-
-                                dregs[ 1 ].l = save0;
-                                dregs[ 0 ].l = save7;
-                            }
-#endif
                         }
                         else if ( 1 == op_size )
                         {
                             uint16_t src = effective_value16( ea_mode, ea_reg, address );
-                            uint32_t dst = effective_address2( op_mode, op_reg, op_size );
+                            uint32_t dst = effective_address( op_mode, op_reg, op_size );
                             setui16( dst, src );
                             set_nzcv16( src );
                         }
                         else
                         {
                             uint32_t src = effective_value32( ea_mode, ea_reg, address );
-                            uint32_t dst = effective_address2( op_mode, op_reg, op_size );
+                            uint32_t dst = effective_address( op_mode, op_reg, op_size );
                             setui32( dst, src );
                             set_nzcv32( src );
                         }
@@ -2981,11 +2958,11 @@ uint64_t m68000::run()
                 {
                     uint16_t the_op_mode = opbits( 3, 5 );
                     if ( 8 == the_op_mode )
-                        do_swap( dregs[ op_reg ].l, dregs[ ea_reg ].l );
+                        std::swap( dregs[ op_reg ].l, dregs[ ea_reg ].l );
                     else if ( 9 == the_op_mode )
-                        do_swap( aregs[ op_reg ], aregs[ ea_reg ] );
+                        std::swap( aregs[ op_reg ], aregs[ ea_reg ] );
                     else if ( 0x11 == the_op_mode )
-                        do_swap( dregs[ op_reg ].l, aregs[ ea_reg ] );
+                        std::swap( dregs[ op_reg ].l, aregs[ ea_reg ] );
                     else
                         unhandled();
                 }
