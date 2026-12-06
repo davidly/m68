@@ -9,11 +9,12 @@ else
 fi
 
 if [ "$2" == "" ]; then
-    gccver="8.2.0"
-#    gccver="13.2.0"
+    gccver="${M68_GCC_VERSION:-}"
 else
     gccver=$2
 fi
+
+source ../elfto68k/toolchain.sh
 
 for arg in hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao \
            tcmp ttypes tarray trw trw2 an terrno mm_old ttime fileops tpi \

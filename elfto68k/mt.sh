@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 if [ "$1" == "" ]; then
     echo "Usage: mt.sh <sourcefile> [optlevel] [gccver]"
     echo "  optlevel: 0, 1, 2 (default), 3, fast"
-    echo "  gccver: GCC version (default 13.2.0); GCCPATH overrides its installation prefix"
+    echo "  gccver: GCC version (preferred installed); GCCPATH overrides its installation prefix"
     exit 1
 fi
 
@@ -16,7 +16,7 @@ else
 fi
 
 if [ "$3" == "" ]; then
-    gccver="13.2.0"
+    gccver="${M68_GCC_VERSION:-}"
 else
     gccver=$3
 fi
@@ -39,7 +39,7 @@ gccflags="-mcpu=68000 -x c++ -fexceptions -fno-use-cxa-atexit -O$optflags -ffunc
 # build the assembly portion with _start and syscalls
 "$gccpath/bin/m68k-elf-as" -mcpu=68000 startcpm.s -o startcpm.o
 
-"$gcccmd" "${incpaths[@]}" $gccflags "$1.c" nlcpm.c -l:startcpm.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o "$1.elf" $ldflags
+"$gcccmd" "${incpaths[@]}" $gccflags "$1.c" nlcpm.c -l:startcpm.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o "$1.elf" $ldflags "${gcc_compat_source[@]}" "${gcc_compat_flags[@]}"
 
 ./elfto68k "$1.elf"
 rm "$1.elf"

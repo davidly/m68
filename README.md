@@ -3,7 +3,7 @@ m68 runs 68000 Linux elf, Motorola hex, and CP/M 68K binaries on Windows, macOS,
 
 m68 loads binaries into memory then emulates the Motorola 68000 and required system calls to execute them. 
 
-C and C++ programs in the c_tests folder can be built with a 68000 cross compiler on most platforms. I've run buildgcc-8.2.0.sh on Windows 11 running on AMD64 and Ubuntu running 
+C and C++ programs in the c_tests folder can be built with a 68000 cross compiler on most platforms. On Linux, use `./buildgcc-linux.sh` for the tested GCC 16.2.0 toolchain (details below). I've run buildgcc-8.2.0.sh on Windows 11 running on AMD64 and Ubuntu running 
 on both Arm64 and AMD64 to build the GNU gcc 8.2.0 cross compiler. See [Building GCC for 68000](http://www.aaldert.com/outrun/gcc-auto.html#:~:text=I've%20made%20the%2068000%20cross%20compiler%20build,have%20MinGW/MSYS%20installed%2C%20and%20have%20an%20internet) for details. 
 
 On Apple Silicon macOS, `buildgcc-macos.sh` builds a native 68000 cross-compiler; see the setup instructions below. On Raspberry Pi 5, the Linux Arm64 cross-compiler can be used.
@@ -407,7 +407,7 @@ run directly in cmd.exe and include their host DLL dependencies.
 Run `./mall.sh` or `mall.bat` from `c_tests` to build the test cases and
 nested emulator. The optional first argument selects the optimization
 level (default 2); the optional second selects the installed GCC version
-(default 8.2.0). On Linux, `GCCPATH` can override the installation prefix.
+(Windows defaults to 8.2.0; Bash scripts prefer installed 16.2.0, then 8.2.0). `GCCPATH` can override the installation prefix.
 The root `runall.sh` / `runall.bat` use the Python runner; `--suite c`
 selects these compiled tests, and `--no-compare` validates execution
 without comparing historical output.
@@ -431,3 +431,22 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 `CXXFLAGS=-flto ./mr.sh` to enable link-time optimization. `--help` lists the
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
+
+On Linux, `./buildgcc-linux.sh` builds GCC 16.2.0, binutils 2.47 and newlib
+4.6.0.20260123 for the original 68000. Install `build-essential curl xz-utils
+bison flex libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev` first. The builder verifies
+pinned source checksums, installs in `gcc-16.2.0-linux`, and supports `JOBS`,
+`PREFIX`, and `BUILD_DIR`. Remove the printed build directory after validation;
+the installed compiler and its source checksum manifest are retained.
+
+Bash build scripts prefer installed GCC 16.2.0, with GCC 8.2.0 as a fallback.
+An explicit version argument, `M68_GCC_VERSION`, or `GCCPATH` selects another
+installation. The existing Linux and CP/M CRTs work with GCC 16.2.0 unchanged.
+Old libgcc versions mishandle infinity signs in single-precision addition/
+subtraction and division, and infinity/NaN conversions between float and double.
+For GCC versions before 14, the scripts automatically link
+`c_tests/m68_ieee_compat.c` with GNU ld wrappers for those helpers; finite
+arithmetic still uses libgcc. `M68_IEEE_COMPAT=0` disables the compatibility shim.
+GCC 16.2.0 passes without it. Run `python3 -m unittest discover -s tests` for the
+runtime regressions; install `qemu-user` for an independent execution cross-check.
+`M68_MODERN_GCC` and `M68_LEGACY_GCC` can select test compiler prefixes.

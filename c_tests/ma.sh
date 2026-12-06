@@ -16,7 +16,7 @@ else
 fi
 
 if [ "$3" == "" ]; then
-    gccver="8.2.0"
+    gccver="${M68_GCC_VERSION:-}"
 else
     gccver=$3
 fi
@@ -38,6 +38,6 @@ gccflags="-mcpu=68000 -x c++ -fexceptions -fno-use-cxa-atexit -O$optflags"
 # build the app
 "$gccpath/bin/m68k-elf-as" -mcpu=68000 "$1.s" -o "$1.o"
 
-"$gcccmd" "${incpaths[@]}" $gccflags newlib68.c -l:m68start.o "-l:$1.o" -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o "$1.elf" $ldflags
+"$gcccmd" "${incpaths[@]}" $gccflags newlib68.c -l:m68start.o "-l:$1.o" -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o "$1.elf" $ldflags "${gcc_compat_source[@]}" "${gcc_compat_flags[@]}"
 
 

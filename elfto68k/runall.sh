@@ -37,10 +37,12 @@ else
 fi
 
 if [ "$3" == "" ]; then
-    gccver="8.2.0"
+    gccver="${M68_GCC_VERSION:-}"
 else
     gccver=$3
 fi
+
+source ./toolchain.sh
 
 # Some guest tests deliberately return nonzero (hidave returns 37).
 # Compare their output below, while still treating launch errors as fatal.

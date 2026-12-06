@@ -9,7 +9,7 @@ else
 fi
 
 if [ "$2" == "" ]; then
-    gccver="8.2.0"
+    gccver="${M68_GCC_VERSION:-}"
 else
     gccver=$2
 fi
@@ -34,7 +34,7 @@ ldflags="-Wl,--section-start=.init=0x4000 -Wl,--gc-sections"
 # build the assembly portion with _start and syscalls
 "$gccpath/bin/m68k-elf-as" -mcpu=68000 m68start.s -o m68start.o
 
-"$gcccmd" $defines "${incpaths[@]}" $gccflags ../m68.cxx ../m68000.cxx newlib68.c -l:m68start.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o m68 $ldflags
+"$gcccmd" $defines "${incpaths[@]}" $gccflags ../m68.cxx ../m68000.cxx newlib68.c -l:m68start.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o m68 $ldflags "${gcc_compat_source[@]}" "${gcc_compat_flags[@]}"
 
 mkdir -p ../bin
 cp m68 ../bin
