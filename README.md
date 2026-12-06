@@ -450,3 +450,14 @@ arithmetic still uses libgcc. `M68_IEEE_COMPAT=0` disables the compatibility shi
 GCC 16.2.0 passes without it. Run `python3 -m unittest discover -s tests` for the
 runtime regressions; install `qemu-user` for an independent execution cross-check.
 `M68_MODERN_GCC` and `M68_LEGACY_GCC` can select test compiler prefixes.
+
+The native and CP/M regression references were refreshed together after fixing
+`mm.c` to widen signed values before taking their square-root magnitudes. The
+plain references were validated with macOS GCC 8.2.0 plus the IEEE compatibility
+wrappers; the compressed Linux references use GCC 16.2.0/newlib 4.6.0.20260123.
+The runner selects the Linux references for both suites on Linux. Raw NaN bits,
+infinity signs, and signed zeros still compare exactly. Compiler-dependent
+`ttypes` results have separate references; a different compiler/optimization
+configuration can legitimately differ. `tests/test_matrix_sqrt.py` checks signed
+minima and all 20 signed-byte matrix sums against an independent integer oracle,
+including a native floating-point cast sanitizer run.

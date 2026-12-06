@@ -374,6 +374,7 @@
         {
           "path": "elfto68k/test_elfto68k.txt",
           "baseline": "elfto68k/baseline_test_elfto68k.txt",
+          "linux_baseline": "elfto68k/baseline_test_elfto68k_linux.txt.gz",
           "suites": [
             "elfto68k"
           ],

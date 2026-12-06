@@ -54,7 +54,7 @@ Floating-point:
 	Padding:	1.50 1.50 1.50
 	Scientific:	E e
 	Hexadecimal:	a A
-	Special values:	0/0=-nan 1/0=inf
+	Special values:	0/0=nan 1/0=inf
 Fixed-width types:
 	Largest 32-bit value is 4294967295 or 0xffffffff
 	Largest 64-bit value is 18446744073709551615 or 0xffffffffffffffff
@@ -4015,20 +4015,20 @@ int8_t dim 3: sum -28.0, mag -28.0, min, 13.0 max 47.0, fmodsum 9.000, dotsum 71
 int8_t dim 4: sum -62.0, mag -62.0, min, 19.0 max 96.0, fmodsum 18.000, dotsum -94.0, sqrtsum 95.0
 int8_t dim 5: sum -117.0, mag 7.0, min, -126.0 max 110.0, fmodsum 22.000, dotsum 47.0, sqrtsum -74.0
 int8_t dim 6: sum -83.0, mag -31.0, min, -119.0 max 122.0, fmodsum 31.000, dotsum 10.0, sqrtsum 21.0
-int8_t dim 7: sum 40.0, mag -66.0, min, -128.0 max 127.0, fmodsum 30.000, dotsum 47.0, sqrtsum -108.0
+int8_t dim 7: sum 40.0, mag -66.0, min, -128.0 max 127.0, fmodsum 30.000, dotsum 47.0, sqrtsum -97.0
 int8_t dim 8: sum 52.0, mag 34.0, min, -126.0 max 124.0, fmodsum 8.000, dotsum -65.0, sqrtsum 34.0
-int8_t dim 9: sum -127.0, mag -7.0, min, -128.0 max 127.0, fmodsum -14.000, dotsum -67.0, sqrtsum -116.0
+int8_t dim 9: sum -127.0, mag -7.0, min, -128.0 max 127.0, fmodsum -14.000, dotsum -67.0, sqrtsum -94.0
 int8_t dim 10: sum -37.0, mag -83.0, min, -125.0 max 127.0, fmodsum -26.000, dotsum 68.0, sqrtsum 4.0
-int8_t dim 11: sum -108.0, mag 108.0, min, -128.0 max 127.0, fmodsum -29.000, dotsum 70.0, sqrtsum 89.0
+int8_t dim 11: sum -108.0, mag 108.0, min, -128.0 max 127.0, fmodsum -29.000, dotsum 70.0, sqrtsum 100.0
 int8_t dim 12: sum -126.0, mag 78.0, min, -127.0 max 126.0, fmodsum -35.000, dotsum 13.0, sqrtsum -37.0
 int8_t dim 13: sum -69.0, mag -43.0, min, -127.0 max 126.0, fmodsum 8.000, dotsum 105.0, sqrtsum -124.0
 int8_t dim 14: sum 119.0, mag 33.0, min, -125.0 max 127.0, fmodsum -17.000, dotsum -118.0, sqrtsum 71.0
-int8_t dim 15: sum -78.0, mag -64.0, min, -128.0 max 127.0, fmodsum -16.000, dotsum 126.0, sqrtsum 16.0
-int8_t dim 16: sum 64.0, mag 72.0, min, -128.0 max 127.0, fmodsum -42.000, dotsum 106.0, sqrtsum -14.0
+int8_t dim 15: sum -78.0, mag -64.0, min, -128.0 max 127.0, fmodsum -16.000, dotsum 126.0, sqrtsum 27.0
+int8_t dim 16: sum 64.0, mag 72.0, min, -128.0 max 127.0, fmodsum -42.000, dotsum 106.0, sqrtsum -3.0
 int8_t dim 17: sum 20.0, mag 102.0, min, -126.0 max 127.0, fmodsum 16.000, dotsum 30.0, sqrtsum -6.0
-int8_t dim 18: sum -62.0, mag -90.0, min, -128.0 max 127.0, fmodsum -12.000, dotsum 1.0, sqrtsum -25.0
-int8_t dim 19: sum 14.0, mag 32.0, min, -128.0 max 127.0, fmodsum 13.000, dotsum -58.0, sqrtsum -64.0
-int8_t dim 20: sum -40.0, mag 12.0, min, -128.0 max 127.0, fmodsum -15.000, dotsum -35.0, sqrtsum 55.0
+int8_t dim 18: sum -62.0, mag -90.0, min, -128.0 max 127.0, fmodsum -12.000, dotsum 1.0, sqrtsum -3.0
+int8_t dim 19: sum 14.0, mag 32.0, min, -128.0 max 127.0, fmodsum 13.000, dotsum -58.0, sqrtsum -20.0
+int8_t dim 20: sum -40.0, mag 12.0, min, -128.0 max 127.0, fmodsum -15.000, dotsum -35.0, sqrtsum 66.0
 uint8_t dim 1: sum 4.0, mag 4.0, min, 4.0 max 4.0, fmodsum 0.000, dotsum 4.0, sqrtsum 2.0
 uint8_t dim 2: sum 50.0, mag 50.0, min, 8.0 max 18.0, fmodsum 3.000, dotsum 24.0, sqrtsum 12.0
 uint8_t dim 3: sum 228.0, mag 228.0, min, 13.0 max 47.0, fmodsum 9.000, dotsum 71.0, sqrtsum 41.0
@@ -4731,7 +4731,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4740,7 +4740,7 @@ testing with NAN:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4749,7 +4749,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4758,7 +4758,7 @@ testing with NAN:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4767,7 +4767,7 @@ testing with NAN:
          a:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4776,7 +4776,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4785,7 +4785,7 @@ testing with NAN:
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4794,7 +4794,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4803,7 +4803,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4812,7 +4812,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4821,7 +4821,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4839,7 +4839,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4848,7 +4848,7 @@ testing with NAN:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4857,7 +4857,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4866,7 +4866,7 @@ testing with NAN:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4875,7 +4875,7 @@ testing with NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -4966,7 +4966,7 @@ testing with -NAN:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5093,7 +5093,7 @@ testing with INFINITY:
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
+         /:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
@@ -5102,7 +5102,7 @@ testing with INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
+         /:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
@@ -5111,7 +5111,7 @@ testing with INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5120,7 +5120,7 @@ testing with INFINITY:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5147,7 +5147,7 @@ testing with INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5156,7 +5156,7 @@ testing with INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5165,7 +5165,7 @@ testing with INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
@@ -5174,7 +5174,7 @@ testing with INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
@@ -5183,7 +5183,7 @@ testing with INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5229,7 +5229,7 @@ testing with -INFINITY:
          a:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
+         /:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
@@ -5238,7 +5238,7 @@ testing with -INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
+         /:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
@@ -5265,7 +5265,7 @@ testing with -INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5274,7 +5274,7 @@ testing with -INFINITY:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5301,7 +5301,7 @@ testing with -INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
@@ -5310,7 +5310,7 @@ testing with -INFINITY:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
@@ -5319,7 +5319,7 @@ testing with -INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5328,7 +5328,7 @@ testing with -INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5337,7 +5337,7 @@ testing with -INFINITY:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5419,7 +5419,7 @@ testing with 69:
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5428,7 +5428,7 @@ testing with 69:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5473,7 +5473,7 @@ testing with 69:
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
+         /:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
@@ -5482,7 +5482,7 @@ testing with 69:
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
+         /:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
@@ -5573,7 +5573,7 @@ testing with -69:
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5582,7 +5582,7 @@ testing with -69:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5609,7 +5609,7 @@ testing with -69:
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
+         /:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
@@ -5618,7 +5618,7 @@ testing with -69:
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          *:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
-         /:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
+         /:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
@@ -5655,7 +5655,7 @@ testing with 0.0:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5664,7 +5664,7 @@ testing with 0.0:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5673,7 +5673,7 @@ testing with 0.0:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5682,7 +5682,7 @@ testing with 0.0:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5727,7 +5727,7 @@ testing with 0.0:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5736,7 +5736,7 @@ testing with 0.0:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5799,7 +5799,7 @@ testing with 0.0:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5809,7 +5809,7 @@ testing with -0.0:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          *:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5818,7 +5818,7 @@ testing with -0.0:
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5827,7 +5827,7 @@ testing with -0.0:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5836,7 +5836,7 @@ testing with -0.0:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0
@@ -5881,7 +5881,7 @@ testing with -0.0:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5890,7 +5890,7 @@ testing with -0.0:
          a:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
        cmp:  lt 0 le 0 eq 0 ge 0 gt 0
@@ -5953,7 +5953,7 @@ testing with -0.0:
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          *:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
-         /:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
+         /:  nan = 0x7ff8000000000000, isnan true, isinf false, iszero false, signbit false
          +:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          -:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
        cmp:  lt 0 le 1 eq 1 ge 1 gt 0

@@ -24,6 +24,13 @@ template <class T> T do_abs( T x )
     return ( x < 0 ) ? -x : x;
 }
 
+// Widen before taking the magnitude: abs(INT8_MIN) cannot fit in int8_t.
+// Keeping that negative value would feed NaN into the following integer cast.
+template <class T> double matrix_sqrt_magnitude( T x )
+{
+    return sqrt( std::fabs( (double) x ) );
+}
+
 #define matrix_test( ftype, dim ) \
     ftype A_##ftype##dim[ dim ][ dim ]; \
     ftype B_##ftype##dim[ dim ][ dim ]; \
@@ -171,7 +178,7 @@ template <class T> T do_abs( T x )
         ftype result = 0; \
         for ( int i = 0; i < dim; i++ ) \
             for ( int j = 0; j < dim; j++ ) \
-                result += (ftype) sqrt( (double) do_abs( C_##ftype##dim[ i ][ j ] ) ); \
+                result += (ftype) matrix_sqrt_magnitude( C_##ftype##dim[ i ][ j ] ); \
         return result; \
     } \
     ftype run_##ftype##dim() \
