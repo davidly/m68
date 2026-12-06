@@ -5757,7 +5757,7 @@ void emulator_invoke_sparc_trap5( Sparc & cpu ) // called for trap #5 overflow o
     if ( 0 == cpu.Sparc_reg( 14 ) )
         emulator_hard_termination( cpu, "sp is 0 in overflow trap from a save instruction", cpu.pc );
 
-    memcpy( cpu.getmem( cpu.Sparc_reg( 14 ) ), & cpu.Sparc_reg( 16 ), 64 ); // spill
+    cpu.spill_window();
 
     #ifndef NDEBUG
     memset( & cpu.Sparc_reg( 16 ), 0, 64 ); // the register window can be trashed at this point. validate this is true in debug builds.
@@ -5792,7 +5792,7 @@ void emulator_invoke_sparc_trap6( Sparc & cpu ) // called for trap #6 underflow 
     if ( 0 == cpu.Sparc_reg( 14 ) )
         emulator_hard_termination( cpu, "sp is 0 in underflow trap from a restore instruction", cpu.get_cwp() );
 
-    memcpy( & cpu.Sparc_reg( 16 ), cpu.getmem( cpu.Sparc_reg( 14 ) ), 64 ); // unspill
+    cpu.fill_window();
 
     //tracer.Trace( "  sp being unspilled from: %#x to register address %p, cwp:%u\n", cpu.Sparc_reg( 14 ), & cpu.Sparc_reg( 16 ), cpu.get_cwp() );
     //tracer.TraceBinaryData( cpu.getmem( cpu.Sparc_reg( 14 ) ), 64, 4 );
