@@ -601,4 +601,22 @@ print('first')
             self.assertNotEqual(expected,norm(actual.replace('iterations: 1','iterations: 2')))
         self.assertNotEqual(norm('serial runtime: invalid'),norm('serial runtime: 1ms'))
 
+
+class RustNormalizedComparisonTests(unittest.TestCase):
+    def test_f32_acos_tolerance_survives_whitespace_normalization(self):
+        for whitespace in ('exact', 'all', 'collapse'):
+            expected=m.normalize('r32 acos: 1.2468499',whitespace)
+            actual=m.normalize('r32 acos: 1.24685',whitespace)
+            self.assertEqual(m.comparison_actual(expected,actual),(expected,1))
+            for value in ('1.2469','0','-0','nan','inf'):
+                changed=m.normalize('r32 acos: '+value,whitespace)
+                self.assertEqual(m.comparison_actual(expected,changed),(changed,0))
+            for label in ('r64 acos','r32 sin','answer'):
+                a=m.normalize(label+': 1.2468499',whitespace)
+                b=m.normalize(label+': 1.24685',whitespace)
+                self.assertEqual(m.comparison_actual(a,b),(b,0))
+        expected=m.normalize('r32 acos: 1.2468499\nrequired row','all')
+        actual=m.normalize('r32 acos: 1.24685','all')
+        self.assertEqual(m.comparison_actual(expected,actual),(actual,0))
+
 if __name__=='__main__': unittest.main()

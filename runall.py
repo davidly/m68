@@ -351,10 +351,11 @@ def equivalent_numeric_line(expected, actual):
             if not floating or not close_printed_float(x, y):
                 return False
         return True
-    # Different Rust library versions print the same f32 acos with different
-    # precision. No global numeric tolerance applies to other program output.
-    a = re.fullmatch(r'r32\s+acos:\s*(\S+)', expected)
-    b = re.fullmatch(r'r32\s+acos:\s*(\S+)', actual)
+    # Rust/libm versions may differ in the final f32 acos ULP. Whitespace
+    # normalization can remove the gap after r32; retain the existing tolerance
+    # for this field only, with no global tolerance for other program output.
+    a = re.fullmatch(r'r32\s*acos:\s*(\S+)', expected)
+    b = re.fullmatch(r'r32\s*acos:\s*(\S+)', actual)
     return bool(a and b and close_printed_float(a[1], b[1], relative=1e-6))
 
 
