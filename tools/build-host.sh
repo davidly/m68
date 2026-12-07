@@ -41,12 +41,6 @@ esac
 host=$(uname -s)
 case "$host" in Linux|Darwin) ;; *) echo "Unsupported host: $host" >&2; exit 2 ;; esac
 cxx=${CXX:-g++}
-if [ -z "${CXX:-}" ] && [ "$host" = Darwin ] && [ "$variant" = sparcos ]; then
-    # GCC/libquadmath provides binary128 on Apple Silicon; Apple Clang does not.
-    for candidate in g++-14 g++-15 g++-16 g++; do
-        if command -v "$candidate" >/dev/null 2>&1; then cxx=$candidate; break; fi
-    done
-fi
 # Flag overrides are whitespace-separated lists; compiler and output paths remain
 # single arguments and may contain spaces. Additional CLI arguments retain quoting.
 read -r -a cppflags <<< "${CPPFLAGS:-}"
@@ -85,16 +79,34 @@ else
     fi
     if [[ $macros == *'__riscv '* ]]; then libraries+=(-latomic); fi
 fi
+softfloat_objects=()
 if [ "$variant" = sparcos ]; then
-    if [[ $macros == *'__LDBL_MANT_DIG__ 113'* && $macros == *'__LDBL_MAX_EXP__ 16384'* ]]; then
-        : # Linux ARM/RISC-V native binary128 long double uses libm.
-    elif [[ $macros == *'__FLT128_MANT_DIG__ 113'* || $macros == *'__SIZEOF_FLOAT128__ '* || $macros == *'__FLOAT128__ '* ]]; then
-        libraries+=(-lquadmath)
+    # SPARC quad (binary128) math always uses the bundled Berkeley SoftFloat, as the
+    # Windows build does, so results match on every host. Host libquadmath and long
+    # double implementations differ in rounding.
+    softfloat=third_party/softfloat
+    if [ ! -d "$softfloat/source" ]; then
+        echo "Missing $softfloat/source" >&2
+        exit 2
     fi
+    softfloat_dir=$(mktemp -d "${TMPDIR:-/tmp}/sparcos-softfloat.XXXXXX")
+    trap 'rm -rf -- "$softfloat_dir"' EXIT
+    pids=()
+    for source in "$softfloat"/source/*.c "$softfloat"/source/8086-SSE/*.c; do
+        object="$softfloat_dir/$(basename "$source" .c).o"
+        "$cxx" "${platform_flags[@]}" -x c -O2 -w -DSOFTFLOAT_FAST_INT64 -DINLINE_LEVEL=0 \
+            -I "$softfloat" -I "$softfloat/source/include" -I "$softfloat/source/8086-SSE" \
+            -c "$source" -o "$object" &
+        pids+=($!)
+        softfloat_objects+=("$object")
+    done
+    for pid in "${pids[@]}"; do wait "$pid"; done
+    platform_flags+=(-DSPARCOS_SOFTFLOAT)
 fi
 output=${OUTPUT:-$variant}
 echo "Building $variant ($mode) on $host with $cxx -> $output"
-exec "$cxx" "${platform_flags[@]}" "${cppflags[@]}" "${cxxflags[@]}" \
+# Not exec: the EXIT trap removes the SoftFloat objects after linking.
+"$cxx" "${platform_flags[@]}" "${cppflags[@]}" "${cxxflags[@]}" \
     "-D$define" -fsigned-char -I . "${mode_flags[@]}" "$@" \
-    "$main.cxx" "$cpu.cxx" -o "$output" \
+    "$main.cxx" "$cpu.cxx" "${softfloat_objects[@]}" -o "$output" \
     "${link_flags[@]}" "${ldflags[@]}" "${libraries[@]}" "${ldlibs[@]}"

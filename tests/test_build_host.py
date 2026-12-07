@@ -18,6 +18,9 @@ class HostBuildTests(unittest.TestCase):
         (self.root/'tools').mkdir()
         for name in ['m.sh','mr.sh','tools/build-host.sh']:
             shutil.copy2(ROOT/name, self.root/name)
+        # Stand-in SoftFloat sources: sparcos builds compile every .c in both directories.
+        for name in ['third_party/softfloat/source/f128_sqrt.c','third_party/softfloat/source/8086-SSE/softfloat_raiseFlags.c']:
+            (self.root/name).parent.mkdir(parents=True,exist_ok=True);(self.root/name).write_text('')
         self.bin = self.root/'mock tools'; self.bin.mkdir()
         self.log = self.root/'compiler.jsonl'
         cxx = self.bin/'fake compiler'
@@ -88,34 +91,48 @@ class HostBuildTests(unittest.TestCase):
             self.assertIn('-D'+variant.upper(),args);self.assertIn(cpu+'.cxx',args)
             self.assertIn(('x64os'if variant=='x32os'else variant)+'.cxx',args)
             self.assertNotIn('-m32',args)
+            self.assertEqual('-DSPARCOS_SOFTFLOAT'in args,variant=='sparcos')
         result,calls=self.invoke(variant='not-a-variant');self.assertEqual(result.returncode,2)
         result,calls=self.invoke(variant='x32os')
         self.assertEqual(result.returncode,0 if (ROOT/'x64os.cxx').is_file() else 2)
 
-    def test_native_binary128_does_not_need_quadmath_or_x86_flags(self):
-        for macros,quad,atomic in [('#define __GNUC__ 14\n#define __x86_64__ 1\n#define __SIZEOF_FLOAT128__ 16',True,False),
-                                   ('#define __GNUC__ 14\n#define __aarch64__ 1\n#define __LDBL_MANT_DIG__ 113\n#define __LDBL_MAX_EXP__ 16384\n#define __SIZEOF_FLOAT128__ 16',False,False),
-                                   ('#define __GNUC__ 14\n#define __riscv 1\n#define __LDBL_MANT_DIG__ 113\n#define __LDBL_MAX_EXP__ 16384',False,True)]:
+    def test_sparcos_always_links_softfloat_never_host_binary128(self):
+        # Host __float128/libquadmath and binary128 long double differ in rounding, so
+        # every host compiles the bundled SoftFloat sources, as the Windows build does.
+        for macros,atomic in [('#define __GNUC__ 14\n#define __x86_64__ 1\n#define __SIZEOF_FLOAT128__ 16',False),
+                              ('#define __GNUC__ 14\n#define __aarch64__ 1\n#define __LDBL_MANT_DIG__ 113\n#define __LDBL_MAX_EXP__ 16384\n#define __SIZEOF_FLOAT128__ 16',False),
+                              ('#define __GNUC__ 14\n#define __riscv 1\n#define __LDBL_MANT_DIG__ 113\n#define __LDBL_MAX_EXP__ 16384',True)]:
+            if self.log.exists(): self.log.unlink()
             env=dict(self.env,BUILD_MACROS=macros)
             result=subprocess.run([str(self.root/'tools/build-host.sh'),'release','sparcos'],env=env,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stderr)
-            args=json.loads(self.log.read_text().splitlines()[-1])['args']
-            self.assertEqual('-lquadmath'in args,quad);self.assertEqual('-latomic'in args,atomic)
+            calls=[json.loads(x)['args'] for x in self.log.read_text().splitlines()]
+            calls=[x for x in calls if '-dM' not in x];link=calls[-1]
+            self.assertNotIn('-lquadmath',link);self.assertIn('-DSPARCOS_SOFTFLOAT',link)
+            self.assertEqual('-latomic'in link,atomic)
+            softfloat=[x for x in calls if '-x' in x and x[x.index('-x')+1]=='c']
+            self.assertEqual(len(softfloat),2)
+            for args in softfloat:
+                self.assertIn('-DSOFTFLOAT_FAST_INT64',args);self.assertIn(args[args.index('-o')+1],link)
 
     def test_help_probe_failure_and_compile_failure(self):
         result,calls=self.invoke(variant='--help');self.assertEqual(result.returncode,0);self.assertEqual(calls,[])
         result,calls=self.invoke(PROBE_EXIT='19');self.assertEqual(result.returncode,19);self.assertEqual(calls,[])
         result,calls=self.invoke(COMPILE_EXIT='23');self.assertEqual(result.returncode,23)
 
-    def test_sparcos_macos_default_prefers_gcc_but_honors_cxx(self):
-        (self.bin/'g++-14').symlink_to('fake compiler')
-        env=dict(self.env,BUILD_HOST='Darwin');env.pop('CXX')
+    def test_sparcos_macos_uses_default_compiler_and_softfloat(self):
+        # SoftFloat removed the need for GCC's libquadmath, so Apple Clang (g++) is fine.
+        for name in ['g++','g++-14']: (self.bin/name).symlink_to('fake compiler')
+        env=dict(self.env,BUILD_HOST='Darwin',BUILD_MACROS='#define __GNUC__ 4\n#define __clang__ 1');env.pop('CXX')
         command=[str(self.root/'tools/build-host.sh'),'debug','sparcos']
         result=subprocess.run(command,env=env,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('with g++-14 ->',result.stdout)
-        args=json.loads(self.log.read_text().splitlines()[-1])['args']
-        self.assertIn('-lquadmath',args);self.assertIn('-mmacosx-version-min=15.0',args)
+        self.assertIn('with g++ ->',result.stdout)
+        calls=[json.loads(x)['args'] for x in self.log.read_text().splitlines()];link=calls[-1]
+        self.assertNotIn('-lquadmath',link);self.assertIn('-DSPARCOS_SOFTFLOAT',link)
+        self.assertEqual(link[link.index('-isysroot')+1],'/sdk with spaces')
+        for args in [x for x in calls if '-dM' not in x][:-1]:
+            self.assertEqual(args[args.index('-isysroot')+1],'/sdk with spaces')
         result=subprocess.run(command,env=dict(self.env,BUILD_HOST='Darwin'),capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('fake compiler ->',result.stdout)
