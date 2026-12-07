@@ -456,7 +456,8 @@ The native and CP/M regression references were refreshed together after fixing
 `mm.c` to widen signed values before taking their square-root magnitudes. The
 plain references were validated with macOS GCC 8.2.0 plus the IEEE compatibility
 wrappers; the compressed Linux references use GCC 16.2.0/newlib 4.6.0.20260123.
-The runner selects the Linux references for both suites on Linux. Raw NaN bits,
+The runner selects the GCC 16.2 references for both suites on Linux and
+when Windows uses the toolchain in `gcc-16.2.0`. Raw NaN bits,
 infinity signs, and signed zeros still compare exactly. Compiler-dependent
 `ttypes` results have separate references; a different compiler/optimization
 configuration can legitimately differ. `tests/test_matrix_sqrt.py` checks signed

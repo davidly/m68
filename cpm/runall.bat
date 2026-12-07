@@ -31,7 +31,7 @@ if "%_M68runcmd%" == "" (
 
 rem compile and run a basic app
 %_M68runcmd% ..\c_tests\ba -x -a:c -q ..\c_tests\tp.bas
-copy ..\c_tests\tp.s
+copy ..\c_tests\tp.s >nul
 call ma.bat tp
 %_M68runcmd% tp.68k
 

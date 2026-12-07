@@ -273,7 +273,7 @@ RUNTIME_FIELDS = tuple((re.compile(pattern), replacement) for pattern, replaceme
 
 # Only deployment-specific prefixes are removed; guest-relative filenames remain
 # significant (including the executable named in AT_EXECFN).
-CHECKOUT_PREFIX = re.compile(r'/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
+CHECKOUT_PREFIX = re.compile(r'/github/m68/|/(?:Users|home)/[^/\s"\']+/(?:OneDrive|github)/(?:armos|rvos|sparcos|m68|x64os)/')
 TYPE_NAME = r'(?:u?int(?:8|16|32|64|128)|float|double|ldouble)'
 TYPE_SUMS = re.compile(r'(cast|overflow):types(' + TYPE_NAME + r')\+(' + TYPE_NAME +
                        r'),size(\d+),sumA([^,]+),sumB([^,]+),sumC([^,]+)')
@@ -544,7 +544,8 @@ class Runner:
                 if step.transcript:
                     transcript_path = cwd / step.transcript
                     if transcript_path.is_file() or result['status'] != 'failed':
-                        transcript = transcript_path.read_text(encoding='utf-8', errors='replace')
+                        # Windows redirection can add CR to a guest's CRLF.
+                        transcript = transcript_path.read_bytes().replace(b'\r\r\n', b'\r\n').decode('utf-8', errors='replace')
                         result['stdout'] += '\n'.join(normalize(transcript)) + '\n'
                         record['transcript'] = str(transcript_path)
                 if 'hard termination!!!' in (result['stdout'] + result['stderr']).lower():
@@ -668,6 +669,10 @@ def main(argv=None, root=None):
         args.mode = args.outer
     if not math.isfinite(args.timeout) or args.timeout < 0 or args.diff_lines < 0: parser.error('Timeout and diff-lines must be nonnegative')
     profile = config['profiles'][args.variant]
+    windows_gcc16 = (os.name == 'nt' and args.variant == 'm68'
+                     and os.environ.get('M68_GCC_VERSION', '16.2.0') in ('', '16.2.0')
+                     and all((root / 'gcc-16.2.0/bin' / tool).is_file()
+                             for tool in ('m68k-elf-gcc.exe', 'm68k-elf-as.exe')))
     all_cases = make_cases(profile, root)
     cases = all_cases
     suite_names = {s['id'] for s in profile['suites']}
@@ -731,7 +736,7 @@ def main(argv=None, root=None):
                 if compare and complete and unavailable:
                     print('Baseline comparison skipped for %s: missing prerequisite for %s' % (output['path'], ', '.join(r['name'] for r in unavailable)))
                 elif compare and complete:
-                    linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' else None
+                    linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' or windows_gcc16 else None
                     baseline_name = linux_baseline or output['baseline']
                     baseline = root / baseline_name
                     if not baseline.is_file():
@@ -741,7 +746,13 @@ def main(argv=None, root=None):
                         opener = gzip.open if baseline.suffix == '.gz' else open
                         with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
                             reference_text = reference.read()
-                        actual_text = transcript.replace(root.as_posix() + '/', '<checkout>/') if linux_baseline else transcript
+                        actual_text = transcript
+                        if linux_baseline:
+                            checkout = root.as_posix()
+                            actual_text = actual_text.replace(checkout + '/', '<checkout>/')
+                            if root.drive:
+                                # M68 guest output can omit the Windows drive prefix.
+                                actual_text = actual_text.replace(checkout[len(root.drive):] + '/', '<checkout>/')
                         whitespace = output.get('whitespace', 'exact')
                         ignore_lines = output.get('ignore_lines', [])
                         normalization = dict(runtime_fields=True, ignore_blank_lines=output.get('ignore_blank_lines', False))

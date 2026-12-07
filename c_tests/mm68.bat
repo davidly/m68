@@ -30,10 +30,10 @@ rem generate .s files for debugging
 %gcc% %defines% %includes% %gccflags% newlib68.c -S -o newlib68.s
 
 rem build the assembly portion with _start and syscalls
-%gccpath%\bin\m68k-elf-as -mcpu=68000 m68start.s -o m68start.o
+%gccpath%\bin\m68k-elf-as -mcpu=68000 m68start.s -o m68start.o || exit /b 1
 
 rem actually build the app
-%gcc% %defines% %includes% %gccflags% ..\m68.cxx ..\m68000.cxx newlib68.c -l:m68start.o -L./ -l:libm.a -l:libstdc++.a -static -o m68 %ldflags%
+%gcc% %defines% %includes% %gccflags% ..\m68.cxx ..\m68000.cxx newlib68.c -l:m68start.o -L./ -l:libm.a -l:libstdc++.a -static -o m68 %ldflags% || exit /b 1
 
 rem Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
 if not "%BUILD_LISTINGS%"=="1" goto skip_listing

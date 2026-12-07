@@ -379,6 +379,7 @@
             "elfto68k"
           ],
           "whitespace": "all",
+          "ignore_blank_lines": true,
           "ignore_lines": [
             "elfto68k\\.cxx\\s*"
           ]
