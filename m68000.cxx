@@ -987,24 +987,22 @@ template <typename T> using double_width_t =
     typename std::conditional<sizeof(T) == 4, uint64_t,
     uint64_t >::type>::type>::type;
 
-template <typename T> T m68000::do_add( T a, T b, bool setflags, bool setx, bool addx )
+template <typename T> T m68000::do_add( T a, T b, bool setx, bool addx )
 {
     double_width_t<T> result_wide = (double_width_t<T>) a + (double_width_t<T>) b + ( addx ? (double_width_t<T>) flag_x() : 0 );
     T result = (T) result_wide;
 
-    if ( setflags )
-        set_flags( a, b, result, result_wide, setx, addx, true );
+    set_flags( a, b, result, result_wide, setx, addx, true );
 
     return result;
 } //do_add
 
-template <typename T> T m68000::do_sub( T a, T b, bool setflags, bool setx, bool subx )
+template <typename T> T m68000::do_sub( T a, T b, bool setx, bool subx )
 {
     double_width_t<T> result_wide = (double_width_t<T>) a - (double_width_t<T>) b - ( subx ? (double_width_t<T>) flag_x() : 0 );
     T result = (T) result_wide;
 
-    if ( setflags )
-        set_flags( a, b, result, result_wide, setx, subx, false );
+    set_flags( a, b, result, result_wide, setx, subx, false );
 
     return result;
 } //do_sub
@@ -1589,20 +1587,20 @@ uint64_t m68000::run()
                     {
                         uint8_t imm = (uint8_t) getui16( pc );
                         uint8_t val = effective_value8( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) ); // mode 7 reg 4 imm is illegal
-                        do_sub( val, imm, true, false, false );
+                        do_sub( val, imm, false, false );
                     }
                     else if ( 1 == op_size )
                     {
                         uint16_t imm = getui16( pc );
                         uint16_t val = effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) ); // mode 7 reg 4 imm is illegal
-                        do_sub( val, imm, true, false, false );
+                        do_sub( val, imm, false, false );
                     }
                     else
                     {
                         uint32_t imm = getui32( pc );
                         pc += 2;
                         uint32_t val = effective_value32( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
-                        do_sub( val, imm, true, false, false );
+                        do_sub( val, imm, false, false );
                     }
                 }
                 else if ( 4 == bits11_8 ) // subi
@@ -1613,7 +1611,7 @@ uint64_t m68000::run()
                         uint8_t imm = getui16( pc ) & 0xff;
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         uint8_t val = effective_value8( ea_mode, ea_reg, address );
-                        uint8_t result = do_sub( val, imm, true, true, false );
+                        uint8_t result = do_sub( val, imm, true, false );
                         if ( 0 == ea_mode )
                             dregs[ ea_reg ].b = result;
                         else
@@ -1624,7 +1622,7 @@ uint64_t m68000::run()
                         uint16_t imm = getui16( pc );
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         uint16_t val = effective_value16( ea_mode, ea_reg, address );
-                        uint16_t result = do_sub( val, imm, true, true, false );
+                        uint16_t result = do_sub( val, imm, true, false );
                         if ( 0 == ea_mode )
                             dregs[ ea_reg ].w = result;
                         else
@@ -1636,7 +1634,7 @@ uint64_t m68000::run()
                         pc += 2;
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         uint32_t val = effective_value32( ea_mode, ea_reg, address );
-                        uint32_t result = do_sub( val, imm, true, true, false );
+                        uint32_t result = do_sub( val, imm, true, false );
                         if ( 0 == ea_mode )
                             dregs[ ea_reg ].l = result;
                         else
@@ -1651,7 +1649,7 @@ uint64_t m68000::run()
                         uint8_t imm = getui16( pc ) & 0xff;
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         uint8_t val = effective_value8( ea_mode, ea_reg, address );
-                        uint8_t result = do_add( val, imm, true, true, false );
+                        uint8_t result = do_add( val, imm, true, false );
                         if ( 0 == ea_mode )
                             dregs[ ea_reg ].b = result;
                         else
@@ -1662,7 +1660,7 @@ uint64_t m68000::run()
                         uint16_t imm = getui16( pc );
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         uint16_t val = effective_value16( ea_mode, ea_reg, address );
-                        uint16_t result = do_add( val, imm, true, true, false );
+                        uint16_t result = do_add( val, imm, true, false );
                         if ( 0 == ea_mode )
                             dregs[ ea_reg ].w = result;
                         else
@@ -1674,7 +1672,7 @@ uint64_t m68000::run()
                         pc += 2;
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         uint32_t val = effective_value32( ea_mode, ea_reg, address );
-                        uint32_t result = do_add( val, imm, true, true, false );
+                        uint32_t result = do_add( val, imm, true, false );
                         if ( 0 == ea_mode )
                             dregs[ ea_reg ].l = result;
                         else
@@ -2028,21 +2026,21 @@ uint64_t m68000::run()
                         if ( 0 == ea_mode )
                         {
                             if ( 0 == op_size )
-                                dregs[ ea_reg ].b = do_sub( (uint8_t) 0, dregs[ ea_reg ].b, true, true, false );
+                                dregs[ ea_reg ].b = do_sub( (uint8_t) 0, dregs[ ea_reg ].b, true, false );
                             else if ( 1 == op_size )
-                                dregs[ ea_reg ].w = do_sub( (uint16_t) 0, dregs[ ea_reg ].w, true, true, false );
+                                dregs[ ea_reg ].w = do_sub( (uint16_t) 0, dregs[ ea_reg ].w, true, false );
                             else
-                                dregs[ ea_reg ].l = do_sub( (uint32_t) 0, dregs[ ea_reg ].l, true, true, false );
+                                dregs[ ea_reg ].l = do_sub( (uint32_t) 0, dregs[ ea_reg ].l, true, false );
                         }
                         else
                         {
                             uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                             if ( 0 == op_size )
-                                setui8( address, do_sub( (uint8_t) 0, effective_value8( ea_mode, ea_reg, address ), true, true, false ) );
+                                setui8( address, do_sub( (uint8_t) 0, effective_value8( ea_mode, ea_reg, address ), true, false ) );
                             else if ( 1 == op_size )
-                                setui16( address, do_sub( (uint16_t) 0, effective_value16( ea_mode, ea_reg, address ), true, true, false ) );
+                                setui16( address, do_sub( (uint16_t) 0, effective_value16( ea_mode, ea_reg, address ), true, false ) );
                             else
-                                setui32( address, do_sub( (uint32_t) 0, effective_value32( ea_mode, ea_reg, address ), true, true, false ) );
+                                setui32( address, do_sub( (uint32_t) 0, effective_value32( ea_mode, ea_reg, address ), true, false ) );
                         }
                     }
                     else if ( 0xe4 == bits11_4 ) // trap
@@ -2337,17 +2335,17 @@ uint64_t m68000::run()
                             bool original_z = flag_z();
                             if ( 0 == op_size )
                             {
-                                dregs[ ea_reg ].b = do_sub( (uint8_t) 0, dregs[ ea_reg ].b, true, true, true );
+                                dregs[ ea_reg ].b = do_sub( (uint8_t) 0, dregs[ ea_reg ].b, true, true );
                                 setflag_z( ( 0 != dregs[ ea_reg ].b ) ? false : original_z );
                             }
                             else if ( 1 == op_size )
                             {
-                                dregs[ ea_reg ].w = do_sub( (uint16_t) 0, dregs[ ea_reg ].w, true, true, true );
+                                dregs[ ea_reg ].w = do_sub( (uint16_t) 0, dregs[ ea_reg ].w, true, true );
                                 setflag_z( ( 0 != dregs[ ea_reg ].w ) ? false : original_z );
                             }
                             else
                             {
-                                dregs[ ea_reg ].l = do_sub( (uint32_t) 0, dregs[ ea_reg ].l, true, true, true );
+                                dregs[ ea_reg ].l = do_sub( (uint32_t) 0, dregs[ ea_reg ].l, true, true );
                                 setflag_z( ( 0 != dregs[ ea_reg ].l ) ? false : original_z );
                             }
                         }
@@ -2355,11 +2353,11 @@ uint64_t m68000::run()
                         {
                             uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                             if ( 0 == op_size )
-                                setui8( address, do_sub( (uint8_t) 0, effective_value8( ea_mode, ea_reg, address ), true, true, true ) );
+                                setui8( address, do_sub( (uint8_t) 0, effective_value8( ea_mode, ea_reg, address ), true, true ) );
                             else if ( 1 == op_size )
-                                setui16( address, do_sub( (uint16_t) 0, effective_value16( ea_mode, ea_reg, address ), true, true, true ) );
+                                setui16( address, do_sub( (uint16_t) 0, effective_value16( ea_mode, ea_reg, address ), true, true ) );
                             else
-                                setui32( address, do_sub( (uint32_t) 0, effective_value32( ea_mode, ea_reg, address ), true, true, true ) );
+                                setui32( address, do_sub( (uint32_t) 0, effective_value32( ea_mode, ea_reg, address ), true, true ) );
                         }
                     }
                     else if ( 6 == bits11_8 ) // not
@@ -2502,11 +2500,11 @@ uint64_t m68000::run()
                     if ( 0 == ea_mode )
                     {
                         if ( 0 == op_size )
-                            dregs[ ea_reg ].b = do_sub( dregs[ ea_reg ].b, (uint8_t) data, true, true, false );
+                            dregs[ ea_reg ].b = do_sub( dregs[ ea_reg ].b, (uint8_t) data, true, false );
                         else if ( 1 == op_size )
-                            dregs[ ea_reg ].w = do_sub( dregs[ ea_reg ].w, (uint16_t) data, true, true, false );
+                            dregs[ ea_reg ].w = do_sub( dregs[ ea_reg ].w, (uint16_t) data, true, false );
                         else
-                            dregs[ ea_reg ].l = do_sub( dregs[ ea_reg ].l, data, true, true, false );
+                            dregs[ ea_reg ].l = do_sub( dregs[ ea_reg ].l, data, true, false );
                     }
                     else if ( 1 == ea_mode )
                         aregs[ ea_reg ] -= data;
@@ -2514,11 +2512,11 @@ uint64_t m68000::run()
                     {
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         if ( 0 == op_size )
-                            setui8( address, do_sub( getui8( address ), (uint8_t) data, true, true, false ) );
+                            setui8( address, do_sub( getui8( address ), (uint8_t) data, true, false ) );
                         else if ( 1 == op_size )
-                            setui16( address, do_sub( getui16( address ), (uint16_t) data, true, true, false ) );
+                            setui16( address, do_sub( getui16( address ), (uint16_t) data, true, false ) );
                         else
-                            setui32( address, do_sub( getui32( address ), data, true, true, false ) );
+                            setui32( address, do_sub( getui32( address ), data, true, false ) );
                     }
                 }
                 else // addq
@@ -2528,11 +2526,11 @@ uint64_t m68000::run()
                     if ( 0 == ea_mode )
                     {
                         if ( 0 == op_size )
-                            dregs[ ea_reg ].b = do_add( dregs[ ea_reg ].b, (uint8_t) data, true, true, false );
+                            dregs[ ea_reg ].b = do_add( dregs[ ea_reg ].b, (uint8_t) data, true, false );
                         else if ( 1 == op_size )
-                            dregs[ ea_reg ].w = do_add( dregs[ ea_reg ].w, (uint16_t) data, true, true, false );
+                            dregs[ ea_reg ].w = do_add( dregs[ ea_reg ].w, (uint16_t) data, true, false );
                         else
-                            dregs[ ea_reg ].l = do_add( dregs[ ea_reg ].l, data, true, true, false );
+                            dregs[ ea_reg ].l = do_add( dregs[ ea_reg ].l, data, true, false );
                     }
                     else if ( 1 == ea_mode )
                         aregs[ ea_reg ] += data;
@@ -2540,11 +2538,11 @@ uint64_t m68000::run()
                     {
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         if ( 0 == op_size )
-                            setui8( address, do_add( getui8( address ), (uint8_t) data, true, true, false ) );
+                            setui8( address, do_add( getui8( address ), (uint8_t) data, true, false ) );
                         else if ( 1 == op_size )
-                            setui16( address, do_add( getui16( address ), (uint16_t) data, true, true, false ) );
+                            setui16( address, do_add( getui16( address ), (uint16_t) data, true, false ) );
                         else
-                            setui32( address, do_add( getui32( address ), data, true, true, false ) );
+                            setui32( address, do_add( getui32( address ), data, true, false ) );
                     }
                 }
                 break;
@@ -2733,31 +2731,31 @@ uint64_t m68000::run()
                             aregs[ ea_reg ] -= address_register_delta( ea_reg, op_size );
                             uint8_t source = getui8( aregs[ ea_reg ] );
                             aregs[ op_reg ] -= address_register_delta( op_reg, op_size );
-                            setui8( aregs[ op_reg ], do_sub( getui8( aregs[ op_reg ] ), source, true, true, true ) );
+                            setui8( aregs[ op_reg ], do_sub( getui8( aregs[ op_reg ] ), source, true, true ) );
                         }
                         else if ( 1 == op_size )
                         {
                             aregs[ ea_reg ] -= 2;
                             uint16_t source = getui16( aregs[ ea_reg ] );
                             aregs[ op_reg ] -= 2;
-                            setui16( aregs[ op_reg ], do_sub( getui16( aregs[ op_reg ] ), source, true, true, true ) );
+                            setui16( aregs[ op_reg ], do_sub( getui16( aregs[ op_reg ] ), source, true, true ) );
                         }
                         else
                         {
                             aregs[ ea_reg ] -= 4;
                             uint32_t source = getui32( aregs[ ea_reg ] );
                             aregs[ op_reg ] -= 4;
-                            setui32( aregs[ op_reg ], do_sub( getui32( aregs[ op_reg ] ), source, true, true, true ) );
+                            setui32( aregs[ op_reg ], do_sub( getui32( aregs[ op_reg ] ), source, true, true ) );
                         }
                     }
                     else
                     {
                         if ( 0 == op_size )
-                            dregs[ op_reg ].b = do_sub( dregs[ op_reg ].b, dregs[ ea_reg ].b, true, true, true );
+                            dregs[ op_reg ].b = do_sub( dregs[ op_reg ].b, dregs[ ea_reg ].b, true, true );
                         else if ( 1 == op_size )
-                            dregs[ op_reg ].w = do_sub( dregs[ op_reg ].w, dregs[ ea_reg ].w, true, true, true );
+                            dregs[ op_reg ].w = do_sub( dregs[ op_reg ].w, dregs[ ea_reg ].w, true, true );
                         else
-                            dregs[ op_reg ].l = do_sub( dregs[ op_reg ].l, dregs[ ea_reg ].l, true, true, true );
+                            dregs[ op_reg ].l = do_sub( dregs[ op_reg ].l, dregs[ ea_reg ].l, true, true );
                     }
                 }
                 else // sub
@@ -2766,18 +2764,18 @@ uint64_t m68000::run()
                     if ( 0 == ( op_mode & 4 ) ) // Dn - <ea> => Dn
                     {
                         if ( 0 == op_size ) // byte
-                            dregs[ op_reg ].b = do_sub( dregs[ op_reg ].b, effective_value8( ea_mode, ea_reg, address ), true, true, false );
+                            dregs[ op_reg ].b = do_sub( dregs[ op_reg ].b, effective_value8( ea_mode, ea_reg, address ), true, false );
                         else if ( 1 == op_size ) // word
-                            dregs[ op_reg ].w = do_sub( dregs[ op_reg ].w, effective_value16( ea_mode, ea_reg, address ), true, true, false );
+                            dregs[ op_reg ].w = do_sub( dregs[ op_reg ].w, effective_value16( ea_mode, ea_reg, address ), true, false );
                         else // long
-                            dregs[ op_reg ].l = do_sub( dregs[ op_reg ].l, effective_value32( ea_mode, ea_reg, address ), true, true, false );
+                            dregs[ op_reg ].l = do_sub( dregs[ op_reg ].l, effective_value32( ea_mode, ea_reg, address ), true, false );
                     }
                     else // <ea> - Dn => <ea>
                     {
                         if ( 0 == op_size ) // byte
                         {
                             uint8_t val = effective_value8( ea_mode, ea_reg, address );
-                            uint8_t result = do_sub( val, dregs[ op_reg ].b, true, true, false );
+                            uint8_t result = do_sub( val, dregs[ op_reg ].b, true, false );
 
                             if ( 0 == ea_mode )
                                 dregs[ ea_reg ].b = result;
@@ -2789,7 +2787,7 @@ uint64_t m68000::run()
                         else if ( 1 == op_size ) // word
                         {
                             uint16_t val = effective_value16( ea_mode, ea_reg, address );
-                            uint16_t result = do_sub( val, dregs[ op_reg ].w, true, true, false );
+                            uint16_t result = do_sub( val, dregs[ op_reg ].w, true, false );
 
                             if ( 0 == ea_mode )
                                 dregs[ ea_reg ].w = result;
@@ -2801,7 +2799,7 @@ uint64_t m68000::run()
                         else // long
                         {
                             uint32_t val = effective_value32( ea_mode, ea_reg, address );
-                            uint32_t result = do_sub( val, dregs[ op_reg ].l, true, true, false );
+                            uint32_t result = do_sub( val, dregs[ op_reg ].l, true, false );
 
                             if ( 0 == ea_mode )
                                 dregs[ ea_reg ].l = result;
@@ -2835,17 +2833,17 @@ uint64_t m68000::run()
                         op_size = 1;
                         source = (int16_t) effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
                     }
-                    do_sub( aregs[ op_reg ], source, true, false, false );
+                    do_sub( aregs[ op_reg ], source, false, false );
                 }
                 else if ( op_mode <= 2 ) // cmp
                 {
                     uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                     if ( 0 == op_mode )
-                        do_sub( dregs[ op_reg ].b, effective_value8( ea_mode, ea_reg, address ), true, false, false );
+                        do_sub( dregs[ op_reg ].b, effective_value8( ea_mode, ea_reg, address ), false, false );
                     else if ( 1 == op_mode )
-                        do_sub( dregs[ op_reg ].w, effective_value16( ea_mode, ea_reg, address ), true, false, false );
+                        do_sub( dregs[ op_reg ].w, effective_value16( ea_mode, ea_reg, address ), false, false );
                     else
-                        do_sub( dregs[ op_reg ].l, effective_value32( ea_mode, ea_reg, address ), true, false, false );
+                        do_sub( dregs[ op_reg ].l, effective_value32( ea_mode, ea_reg, address ), false, false );
                 }
                 else if ( 1 == ea_mode ) // cmpm
                 {
@@ -2855,7 +2853,7 @@ uint64_t m68000::run()
                         aregs[ ea_reg ] += address_register_delta( ea_reg, op_size );
                         uint8_t destination = getui8( aregs[ op_reg ] );
                         aregs[ op_reg ] += address_register_delta( op_reg, op_size );
-                        do_sub( destination, source, true, false, false );
+                        do_sub( destination, source, false, false );
                     }
                     else if ( 1 == op_size )
                     {
@@ -2863,7 +2861,7 @@ uint64_t m68000::run()
                         aregs[ ea_reg ] += 2;
                         uint16_t destination = getui16( aregs[ op_reg ] );
                         aregs[ op_reg ] += 2;
-                        do_sub( destination, source, true, false, false );
+                        do_sub( destination, source, false, false );
                     }
                     else
                     {
@@ -2871,7 +2869,7 @@ uint64_t m68000::run()
                         aregs[ ea_reg ] += 4;
                         uint32_t destination = getui32( aregs[ op_reg ] );
                         aregs[ op_reg ] += 4;
-                        do_sub( destination, source, true, false, false );
+                        do_sub( destination, source, false, false );
                     }
                 }
                 else // eor
@@ -3038,31 +3036,31 @@ uint64_t m68000::run()
                             aregs[ ea_reg ] -= address_register_delta( ea_reg, op_size );
                             uint8_t source = getui8( aregs[ ea_reg ] );
                             aregs[ op_reg ] -= address_register_delta( op_reg, op_size );
-                            setui8( aregs[ op_reg ], do_add( getui8( aregs[ op_reg ] ), source, true, true, true ) );
+                            setui8( aregs[ op_reg ], do_add( getui8( aregs[ op_reg ] ), source, true, true ) );
                         }
                         else if ( 1 == op_size )
                         {
                             aregs[ ea_reg ] -= 2;
                             uint16_t source = getui16( aregs[ ea_reg ] );
                             aregs[ op_reg ] -= 2;
-                            setui16( aregs[ op_reg ], do_add( getui16( aregs[ op_reg ] ), source, true, true, true ) );
+                            setui16( aregs[ op_reg ], do_add( getui16( aregs[ op_reg ] ), source, true, true ) );
                         }
                         else
                         {
                             aregs[ ea_reg ] -= 4;
                             uint32_t source = getui32( aregs[ ea_reg ] );
                             aregs[ op_reg ] -= 4;
-                            setui32( aregs[ op_reg ], do_add( getui32( aregs[ op_reg ] ), source, true, true, true ) );
+                            setui32( aregs[ op_reg ], do_add( getui32( aregs[ op_reg ] ), source, true, true ) );
                         }
                     }
                     else // both are d registers
                     {
                         if ( 0 == op_size )
-                            dregs[ op_reg ].b = do_add( dregs[ op_reg ].b, dregs[ ea_reg ].b, true, true, true );
+                            dregs[ op_reg ].b = do_add( dregs[ op_reg ].b, dregs[ ea_reg ].b, true, true );
                         else if ( 1 == op_size )
-                            dregs[ op_reg ].w = do_add( dregs[ op_reg ].w, dregs[ ea_reg ].w, true, true, true );
+                            dregs[ op_reg ].w = do_add( dregs[ op_reg ].w, dregs[ ea_reg ].w, true, true );
                         else
-                            dregs[ op_reg ].l = do_add( dregs[ op_reg ].l, dregs[ ea_reg ].l, true, true, true );
+                            dregs[ op_reg ].l = do_add( dregs[ op_reg ].l, dregs[ ea_reg ].l, true, true );
                     }
                 }
                 else // add
@@ -3071,20 +3069,20 @@ uint64_t m68000::run()
                     if ( 0 != ( op_mode & 4 ) ) // Dn + <ea> => ea
                     {
                         if ( 0 == op_size ) // byte
-                            setui8( address, do_add( effective_value8( ea_mode, ea_reg, address ), dregs[ op_reg ].b, true, true, false ) );
+                            setui8( address, do_add( effective_value8( ea_mode, ea_reg, address ), dregs[ op_reg ].b, true, false ) );
                         else if ( 1 == op_size ) // word
-                            setui16( address, do_add( effective_value16( ea_mode, ea_reg, address ), dregs[ op_reg ].w, true, true, false ) );
+                            setui16( address, do_add( effective_value16( ea_mode, ea_reg, address ), dregs[ op_reg ].w, true, false ) );
                         else
-                            setui32( address, do_add( effective_value32( ea_mode, ea_reg, address ), dregs[ op_reg ].l, true, true, false ) );
+                            setui32( address, do_add( effective_value32( ea_mode, ea_reg, address ), dregs[ op_reg ].l, true, false ) );
                     }
                     else // <ea> + Dn => Dn
                     {
                         if ( 0 == op_size ) // byte
-                            dregs[ op_reg ].b = do_add( dregs[ op_reg ].b, effective_value8( ea_mode, ea_reg, address ), true, true, false );
+                            dregs[ op_reg ].b = do_add( dregs[ op_reg ].b, effective_value8( ea_mode, ea_reg, address ), true, false );
                         else if ( 1 == op_size ) // word
-                            dregs[ op_reg ].w = do_add( dregs[ op_reg ].w, effective_value16( ea_mode, ea_reg, address ), true, true, false );
+                            dregs[ op_reg ].w = do_add( dregs[ op_reg ].w, effective_value16( ea_mode, ea_reg, address ), true, false );
                         else
-                            dregs[ op_reg ].l = do_add( dregs[ op_reg ].l, effective_value32( ea_mode, ea_reg, address ), true, true, false );
+                            dregs[ op_reg ].l = do_add( dregs[ op_reg ].l, effective_value32( ea_mode, ea_reg, address ), true, false );
                     }
                 }
                 break;
