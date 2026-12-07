@@ -3,7 +3,9 @@ setlocal
 
 if "%1" == "" (set _optflag=3) else (set _optflag=%1)
 
-if "%2" == "" (set gccver=13.2.0) else (set gccver=%2)
+call "%~dp0..\tools\select-m68k-gcc.bat" "%~2"
+if errorlevel 1 exit /b %errorlevel%
+set "gccver=%M68_SELECTED_GCC_VERSION%"
 
 set gccpath=..\gcc-%gccver%
 path=%gccpath%\bin;%path%

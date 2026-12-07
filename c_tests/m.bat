@@ -5,8 +5,9 @@ if "%1" == "" (goto noargs)
 
 if "%2" == "" (set _optflag=2) else (set _optflag=%2)
 
-if "%3" == "" (set gccver=8.2.0) else (set gccver=%3)
-rem if "%3" == "" (set gccver=13.2.0) else (set gccver=%3)
+call "%~dp0..\tools\select-m68k-gcc.bat" "%~3"
+if errorlevel 1 exit /b %errorlevel%
+set "gccver=%M68_SELECTED_GCC_VERSION%"
 
 set gccpath=..\gcc-%gccver%
 
@@ -14,12 +15,11 @@ path=%gccpath%\bin;%path%
 
 set inc1=%gccpath%\lib\gcc\m68k-elf\%gccver%\include
 set inc2=%gccpath%\m68k-elf\include
-set inc3=.\
 set inc4=..\..\djl
 set inc5=%gccpath%\m68k-elf\include\c++\%gccver%\bits
 set inc6=..\
 
-set includes=-I%inc1% -I%inc2% -I%inc3% -I%inc4% -I%inc5% -I%inc6%
+set includes=-I. -I.\bits -I%inc1% -I%inc2% -I%inc6% -I%inc4% -I%inc5%
 
 set gcc=%gccpath%\bin\m68k-elf-gcc
 

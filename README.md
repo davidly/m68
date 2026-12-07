@@ -398,16 +398,17 @@ For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 
 ## Local m68000 cross-compilers on WSL and Windows
 
-The GCC 8.2.0/newlib 3.1.0 toolchain is installed locally as
-`gcc-8.2.0-linux` on WSL and `gcc-8.2.0` on Windows. Both target
-`m68k-elf` with `-mcpu=68000`, matching the custom startup code and
-`newlib68.c` syscall layer in `c_tests`. The Windows compiler executables
-run directly in cmd.exe and include their host DLL dependencies.
+The test build launchers prefer GCC 16.2.0 on WSL, Linux, macOS, and Windows,
+with GCC 8.2.0 as a fallback. The local Windows prefixes are `gcc-16.2.0`
+and `gcc-8.2.0`. Both target `m68k-elf` with `-mcpu=68000`, matching the
+custom startup code and `newlib68.c` syscall layer in `c_tests`.
 
 Run `./mall.sh` or `mall.bat` from `c_tests` to build the test cases and
 nested emulator. The optional first argument selects the optimization
-level (default 2); the optional second selects the installed GCC version
-(Windows defaults to 8.2.0; Bash scripts prefer installed 16.2.0, then 8.2.0). `GCCPATH` can override the installation prefix.
+level (default 2), and the optional second argument selects the GCC version.
+For example, `mall.bat 2 8.2.0` explicitly selects the older compiler.
+`M68_GCC_VERSION` sets the version when no argument is supplied. Bash scripts
+also accept `GCCPATH` to override the installation prefix.
 The root `runall.sh` / `runall.bat` use the Python runner; `--suite c`
 selects these compiled tests, and `--no-compare` validates execution
 without comparing historical output.

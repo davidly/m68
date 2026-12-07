@@ -5,7 +5,9 @@ if "%1" == "" (goto noargs)
 
 if "%2" == "" (set _optflag=2) else (set _optflag=%2)
 
-if "%3" == "" (set gccver=8.2.0) else (set gccver=%3)
+call "%~dp0..\tools\select-m68k-gcc.bat" "%~3"
+if errorlevel 1 exit /b %errorlevel%
+set "gccver=%M68_SELECTED_GCC_VERSION%"
 
 set gccpath=..\gcc-%gccver%
 path=%gccpath%\bin;%path%

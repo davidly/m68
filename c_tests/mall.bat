@@ -3,17 +3,9 @@ setlocal
 
 if "%1" == "" (set _optflag=2) else (set _optflag=%1)
 
-if "%2" == "" (set _gccver=8.2.0) else (set _gccver=%2)
-rem if "%2" == "" (set _gccver=13.2.0) else (set _gccver=%2)
-
-set _gccfolder=..\gcc-%_gccver%
-
-if not exist %_gccfolder% (
-    echo "gcc folder doesn't exist: " %_gccver%
-    echo "sample usage: mall 2 13.2.0"
-    echo "  optimization level and folder where gcc resides"
-    goto alldone
-)
+call "%~dp0..\tools\select-m68k-gcc.bat" "%~2"
+if errorlevel 1 exit /b %errorlevel%
+set "_gccver=%M68_SELECTED_GCC_VERSION%"
 
 set _elflist=hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao ^
              tcmp ttypes tarray trw trw2 an terrno mm_old ttime fileops tpi ^
