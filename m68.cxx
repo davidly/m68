@@ -2526,7 +2526,7 @@ void emulator_invoke_svc( CPUClass & cpu )
         case emulator_sys_ugetrlimit:
         {
             uint32_t resource = ACCESS_REG( REG_ARG0 );
-            struct syscall_rlimit_x86 * prlimit = (struct syscall_rlimit_x86 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+            struct rlimit_syscall32 * prlimit = (struct rlimit_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
             tracer.Trace( "  x86 ugetrlimit resource %u\n", resource );
             if ( 3 == resource ) // RLIMIT_STACK
             {
@@ -2539,6 +2539,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                 prlimit->rlim_cur = 0xffffffff;
                 prlimit->rlim_max = 0xffffffff;
             }
+            prlimit->swap_endianness(); // encode both fields in the guest byte order
             update_result_errno( cpu, 0 );
             break;
         }
@@ -4446,7 +4447,7 @@ void emulator_invoke_svc( CPUClass & cpu )
             clockid_t cid = (clockid_t) ACCESS_REG( REG_ARG0 );
             #ifdef __APPLE__ // Linux vs MacOS
                 if ( 1 == cid )
-                    cid = CLOCK_REALTIME;
+                    cid = CLOCK_MONOTONIC;
                 else if ( 5 == cid )
                     cid = CLOCK_REALTIME;
             #endif
@@ -4480,7 +4481,7 @@ void emulator_invoke_svc( CPUClass & cpu )
             clockid_t cid = (clockid_t) ACCESS_REG( REG_ARG0 );
             #ifdef __APPLE__ // Linux vs MacOS
                 if ( 1 == cid )
-                    cid = CLOCK_REALTIME;
+                    cid = CLOCK_MONOTONIC;
                 else if ( 5 == cid )
                     cid = CLOCK_REALTIME;
             #endif
@@ -4951,7 +4952,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                 pout->st_nlink = (uint32_t) local_stat.st_nlink;
                 pout->st_uid = local_stat.st_uid;
                 pout->st_gid = local_stat.st_gid;
-                pout->st_mode = swap_endian16( (uint16_t) swap_endian32( local_stat.st_mode ) );
+                pout->st_mode = (uint32_t) local_stat.st_mode;
                 pout->st_size = local_stat.st_size;
                 pout->st_blocks = local_stat.st_blocks;
                 pout->st_atim.tv_sec = local_stat.st_atim.tv_sec;
@@ -4980,7 +4981,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                 pout->st_nlink = (uint32_t) local_stat.st_nlink;
                 pout->st_uid = local_stat.st_uid;
                 pout->st_gid = local_stat.st_gid;
-                pout->st_mode = swap_endian16( (uint16_t) swap_endian32( local_stat.st_mode ) );
+                pout->st_mode = (uint32_t) local_stat.st_mode;
                 pout->st_size = local_stat.st_size;
                 pout->st_blocks = local_stat.st_blocks;
 
@@ -5057,7 +5058,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                 pout->st_nlink = (uint32_t) local_stat.st_nlink;
                 pout->st_uid = local_stat.st_uid;
                 pout->st_gid = local_stat.st_gid;
-                pout->st_mode = swap_endian16( (uint16_t) swap_endian32( local_stat.st_mode ) );
+                pout->st_mode = (uint32_t) local_stat.st_mode;
                 pout->st_size = local_stat.st_size;
                 pout->st_blocks = local_stat.st_blocks;
                 pout->st_atim.tv_sec = local_stat.st_atim.tv_sec;
