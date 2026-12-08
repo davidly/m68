@@ -3,6 +3,9 @@ set -euo pipefail
 # Ubuntu/Debian prerequisites: build-essential curl xz-utils bison flex
 # libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev
 [ "$(uname -s)" = Linux ] || { echo 'This builder requires Linux' >&2; exit 1; }
+# GCC's build makes wrapper programs such as "as" in its build directory, so a
+# "." or empty PATH entry would make the host compiler run the cross tools.
+PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -v -x -e '' -e '\.' | paste -sd:)
 root=$(cd -- "$(dirname -- "$0")" && pwd)
 work=${BUILD_DIR:-${TMPDIR:-/tmp}/m68-gcc-16.2.0-build}
 prefix=${PREFIX:-$root/gcc-16.2.0-linux}
