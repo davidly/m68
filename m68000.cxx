@@ -230,7 +230,7 @@ int32_t m68000::get_ea_displacement()
     return displacement + reg_displacement;
 } //get_ea_displacement
 
-uint32_t m68000::effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size )
+always_inlined uint32_t m68000::effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size )
 {
     switch ( ea_mode & 7 ) // mask to help msc to generate better code
     {
@@ -955,30 +955,38 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
 
 template < typename T, typename W > inline void m68000::set_flags( T a, T b, T result, W result_wide, bool setx, bool xbehavior, bool addition )
 {
-    assert( sizeof( W ) == ( 2 * sizeof( T ) ) );
-    T signbit = (T) ( 1u << ( sizeof( T ) * 8 - 1 ) );
-    bool a_neg = ( 0 != ( signbit & a ) );
-    bool b_neg = ( 0 != ( signbit & b ) );
-    bool r_neg = ( 0 != ( signbit & result ) );
+    // test bits with constant masks rather than shifting them into place; on cpus like the 68000 a shift costs a cycle per bit
 
-    setflag_n( r_neg );
-    if ( xbehavior )
+    assert( sizeof( W ) == ( 2 * sizeof( T ) ) );
+    const T signbit = (T) ( (T) 1 << ( sizeof( T ) * 8 - 1 ) );
+
+    T overflow = addition ? (T) ( ~( a ^ b ) & ( a ^ result ) )  // operands have the same sign, which differs from the result
+                          : (T) ( ( a ^ b ) & ( a ^ result ) );  // operands have different signs and the result's sign differs from a
+    bool carry = ( 0 != ( result_wide & ( ( (W) signbit ) << 1 ) ) );
+
+    uint16_t flags = 0;
+    if ( 0 != ( result & signbit ) )
+        flags |= 0x0008;
+    if ( 0 != ( overflow & signbit ) )
+        flags |= 0x0002;
+    if ( carry )
+        flags |= setx ? 0x0011 : 0x0001;
+
+    uint16_t mask = setx ? 0x001b : 0x000b; // x (if set), n, v, c
+
+    if ( xbehavior ) // addx, subx, negx: z is cleared if the result is non-zero, otherwise unchanged
     {
         if ( 0 != result )
-            setflag_z( false );
+            mask |= 0x0004;
     }
     else
-        setflag_z( 0 == result );
+    {
+        mask |= 0x0004;
+        if ( 0 == result )
+            flags |= 0x0004;
+    }
 
-    setflag_c( 0 != ( result_wide & ( ( (W) signbit ) << 1 ) ) );
-
-    if ( addition )
-        setflag_v( ( b_neg != r_neg ) && ( a_neg == b_neg ) );
-    else
-        setflag_v( ( b_neg == r_neg ) && ( a_neg != b_neg ) );
-
-    if ( setx )
-        setflag_x( flag_c() );
+    sr = (uint16_t) ( ( sr & ~mask ) | flags );
 } //set_flags
 
 template <typename T> using double_width_t =
@@ -987,7 +995,7 @@ template <typename T> using double_width_t =
     typename std::conditional<sizeof(T) == 4, uint64_t,
     uint64_t >::type>::type>::type;
 
-template <typename T> T m68000::do_add( T a, T b, bool setx, bool addx )
+template <typename T> always_inlined T m68000::do_add( T a, T b, bool setx, bool addx )
 {
     double_width_t<T> result_wide = (double_width_t<T>) a + (double_width_t<T>) b + ( addx ? (double_width_t<T>) flag_x() : 0 );
     T result = (T) result_wide;
@@ -997,7 +1005,7 @@ template <typename T> T m68000::do_add( T a, T b, bool setx, bool addx )
     return result;
 } //do_add
 
-template <typename T> T m68000::do_sub( T a, T b, bool setx, bool subx )
+template <typename T> always_inlined T m68000::do_sub( T a, T b, bool setx, bool subx )
 {
     double_width_t<T> result_wide = (double_width_t<T>) a - (double_width_t<T>) b - ( subx ? (double_width_t<T>) flag_x() : 0 );
     T result = (T) result_wide;
@@ -1059,28 +1067,31 @@ uint8_t m68000::bcd_sub( uint8_t a, uint8_t b ) // N and V are undefined, but th
     return result;
 } //bcd_sub
 
-bool m68000::check_condition( uint16_t c )
+// bit N of entry c is set when condition c is true for NZVC == N (the low 4 bits of sr)
+
+static const uint16_t condition_table[ 16 ] =
 {
-    switch( c )
-    {
-        case  0: return true;                                        // T -- normal branch. also, dbt
-        case  1: return false;                                       // F -- subroutine. also, dbf
-        case  2: return ! ( flag_c() || flag_z() );                  // higher
-        case  3: return flag_c() || flag_z();                        // lower or same
-        case  4: return ! flag_c();                                  // carry clear
-        case  5: return flag_c();                                    // carry set
-        case  6: return ! flag_z();                                  // not equal
-        case  7: return flag_z();                                    // equal
-        case  8: return ! flag_v();                                  // overflow clear
-        case  9: return flag_v();                                    // overflow set
-        case 10: return ! flag_n();                                  // plus (>= 0)
-        case 11: return flag_n();                                    // minus (< 0)
-        case 12: return ( flag_n() == flag_v() );                    // greater than or equal
-        case 13: return ( flag_n() != flag_v() );                    // less than
-        case 14: return ( ! flag_z() && ( flag_n() == flag_v() ) );  // greater than
-        default: return ( flag_z() || ( flag_n() != flag_v() ) );    // less than or equal
-    }
-    assume_false;
+    0xffff, // t  -- normal branch. also, dbt
+    0x0000, // f  -- subroutine. also, dbf
+    0x0505, // hi -- !c && !z
+    0xfafa, // ls -- c || z
+    0x5555, // cc -- !c
+    0xaaaa, // cs -- c
+    0x0f0f, // ne -- !z
+    0xf0f0, // eq -- z
+    0x3333, // vc -- !v
+    0xcccc, // vs -- v
+    0x00ff, // pl -- !n
+    0xff00, // mi -- n
+    0xcc33, // ge -- n == v
+    0x33cc, // lt -- n != v
+    0x0c03, // gt -- !z && ( n == v )
+    0xf3fc, // le -- z || ( n != v )
+};
+
+inline bool m68000::check_condition( uint16_t c )
+{
+    return ( 0 != ( 1 & ( condition_table[ c & 0xf ] >> ( sr & 0xf ) ) ) );
 } //check_condition
 
 static const char * get_vector( uint16_t vector )
