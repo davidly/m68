@@ -20,7 +20,7 @@ rem build symto68k utility
 call msymto68k.bat >>%outputfile%
 
 rem tests without floating point build with m.bat
-set _clist=SIEVE E TTT TARGS HI TPI MM NQ1D PRIMES NQUEENS T_SETJMP FOPENTST TRW TRW2 FILEOPS TRENAME TBDOS TPRINTF TM
+set _clist=SIEVE E TTT TARGS HI TPI MM NQ1D PRIMES NQUEENS T_SETJMP FOPENTST TRW TRW2 FILEOPS TRENAME TBDOS TPRINTF TM TBIG
 
 ( for %%a in (%_clist%) do (
     echo test %%a

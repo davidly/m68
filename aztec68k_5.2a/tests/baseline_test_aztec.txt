@@ -222,6 +222,27 @@ Aztec C68K Rom Linker 5.2a  Jul 16 1991 17:27:38
 Base: 000000   Code: 0031e8  Data: 0003f4  Udata: 0004e0  Total: 003abc
 77 symbols successfully copied
 success
+test TBIG
+Aztec C68K Rom Linker 5.2a  Jul 16 1991 17:27:38
+Base: 000000   Code: 00382c  Data: 0003f0  Udata: 0004e0  Total: 0040fc
+80 symbols successfully copied
+tbig: validating 262144 records (33554432 bytes)
+writing sequentially....
+verifying sequentially....
+sequential verify: 262144 ok, 0 bad
+
+random access boundary probes:
+  record 0 (offset 0): OK
+  record 65535 (offset 8388480): OK
+  record 131071 (offset 16777088): OK
+  record 262141 (offset 33554048): OK
+  record 262142 (offset 33554176): OK
+  record 262143 (offset 33554304): OK
+
+probing one record past the documented 0x3ffff limit (record 0x40000)...
+  write past 0x3ffff SUCCEEDED (allowed here; real cp/m-68k documents this as out of range)
+
+tbig completed with great success
 test TPHI 
 Aztec C68K Rom Linker 5.2a  Jul 16 1991 17:27:38
 Base: 000000   Code: 003508  Data: 0003f0  Udata: 0004e0  Total: 003dd8
