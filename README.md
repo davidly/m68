@@ -415,8 +415,10 @@ and `gcc-8.2.0`. Both target `m68k-elf` with `-mcpu=68000`, matching the
 custom startup code and `newlib68.c` syscall layer in `c_tests`.
 
 Run `./mall.sh` or `mall.bat` from `c_tests` to build the test cases and
-nested emulator. The optional first argument selects the optimization
-level (default 2), and the optional second argument selects the GCC version.
+nested emulator. Both run `c_tests/build-tests.py`, which builds them in
+parallel (`BUILD_JOBS` limits the jobs) and holds the lists of test apps.
+The optional first argument selects the optimization level (default 2), and
+the optional second argument selects the GCC version.
 For example, `mall.bat 2 8.2.0` explicitly selects the older compiler.
 `M68_GCC_VERSION` sets the version when no argument is supplied. Bash scripts
 also accept `GCCPATH` to override the installation prefix.
