@@ -23,7 +23,7 @@ echo build m68 binary
 rem hard-code optimization level to 3
 call mm68.bat 3 %_gccver% || exit /b 1
 
-set _asmlist=tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas
+set _asmlist=tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas tdivl
 
 ( for %%a in (%_asmlist%) do (
     echo building %%a

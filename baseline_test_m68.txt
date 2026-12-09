@@ -6551,6 +6551,19 @@ d0 ff        before 000000ff after 000000ff ccr 18 a0 delta 0
 0(a0,d1.w)   before aabb80dd after aabb80dd ccr 08 a0 delta 0
 abs.l        before c0000000 after c0000000 ccr 18 a0 delta 0
 tas completed with great success
+test tdivl
+divu.l d1,d0 100/7         d0 0000000e d1 00000007 d2 00000055 ccr 10 a0 delta 0
+divul.l d1,d2:d0 100/7     d0 0000000e d1 00000007 d2 00000002 ccr 10 a0 delta 0
+divs.l d1,d0 -20/3         d0 fffffffa d1 00000003 d2 00000055 ccr 08 a0 delta 0
+divsl.l d1,d2:d0 -20/3     d0 fffffffa d1 00000003 d2 fffffffe ccr 18 a0 delta 0
+divs.l d1,d0 5/7           d0 00000000 d1 00000007 d2 00000055 ccr 14 a0 delta 0
+divs.l d1,d0 min/-1        d0 80000000 d1 ffffffff d2 00000055 ccr 02 a0 delta 0
+divu.l d1,d2:d0 64-bit     d0 55555555 d1 00000009 d2 00000008 ccr 00 a0 delta 0
+divu.l d1,d2:d0 overflow   d0 00000000 d1 00000002 d2 00000008 ccr 12 a0 delta 0
+divs.l d1,d2:d0 -100/7     d0 fffffff2 d1 00000007 d2 fffffffe ccr 08 a0 delta 0
+divu.l (a0)+,d0            d0 00001234 d1 00000000 d2 00000000 ccr 00 a0 delta 4
+divu.l #0x100,d0           d0 00123456 d1 00000000 d2 00000000 ccr 00 a0 delta 0
+divl completed with great success
 test taux
 ID  NAME               DATATYPE         VALUE
 --  ----               --------         -----

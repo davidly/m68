@@ -29,7 +29,7 @@ done
 echo build m68
 ./mm68.sh $optflags $gccver
 
-for arg in tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas
+for arg in tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas tdivl
 do
     echo $arg
     ./ma.sh $arg $optflags $gccver

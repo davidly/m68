@@ -681,19 +681,25 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
                     op_size = opbit( 7 ) ? 1 : 2;
                     tracer.Trace( "chk.%c %s, d%u\n", opbit( 7 ) ? 'w' : 'l', effective_string( ea_mode, ea_reg, op_size ), op_reg );
                 }
-                else if ( 2 == bits11_8 ) // clr
+                else if ( 2 == bits11_8 && 3 != op_size ) // clr. size 3 is move from ccr on the 68010+
                     tracer.Trace( "clr.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) ); // documentation is ambiguous, but apparently only .w is supported
                 else if ( 0 == bits11_8 ) // negx
                     tracer.Trace( "negx.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 6 == bits11_8 ) // not
                     tracer.Trace( "not.%c %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
-                else if ( 0x31 == bits11_6 ) // divul.l (68020+)
+                else if ( 0x31 == bits11_6 ) // divu.l / divs.l / divul.l / divsl.l (68020+)
                 {
                     pc += 2;
-                    uint16_t dr_dq = getui16( pc );
-                    uint16_t dr = dr_dq & 7;
-                    uint16_t dq = ( dr_dq >> 12 ) & 7;
-                    tracer.Trace( "divul.l %s, d%u:d%u\n", effective_string( ea_mode, ea_reg, op_size ), dr, dq );
+                    uint16_t extension = getui16( pc );
+                    uint16_t dr = extension & 7;
+                    uint16_t dq = ( extension >> 12 ) & 7;
+                    char sign = ( extension & 0x800 ) ? 's' : 'u';
+                    if ( extension & 0x400 )
+                        tracer.Trace( "div%c.l %s, d%u:d%u\n", sign, effective_string( ea_mode, ea_reg, 2 ), dr, dq );
+                    else if ( dr == dq )
+                        tracer.Trace( "div%c.l %s, d%u\n", sign, effective_string( ea_mode, ea_reg, 2 ), dq );
+                    else
+                        tracer.Trace( "div%cl.l %s, d%u:d%u\n", sign, effective_string( ea_mode, ea_reg, 2 ), dr, dq );
                 }
                 else if ( 0xe6 == bits11_4 ) // move usp
                 {
@@ -1432,11 +1438,14 @@ uint64_t m68000::run()
                     sr ^= getui16( pc );
                     perhaps_restore_usermode_state();
                 }
+                else if ( 0 == opbit( 8 ) && 8 != bits11_8 && ( 3 == op_size || 1 == ea_mode ) )
+                {
+                    // ori, andi, subi, addi, eori, cmpi: size 3 is cmp2, chk2, callm, rtm, or cas on the 68020+,
+                    // and An isn't a valid destination
+                    unhandled();
+                }
                 else if ( 0 == bits11_8 ) // ori
                 {
-                    if ( 1 == ea_mode ) // likely a 68020+ instruction
-                        unhandled();
-
                     pc += 2;
                     if ( 0 == ea_mode )
                     {
@@ -2316,7 +2325,7 @@ uint64_t m68000::run()
                             }
                         }
                     }
-                    else if ( 2 == bits11_8 ) // clr
+                    else if ( 2 == bits11_8 && 3 != op_size ) // clr. size 3 is move from ccr on the 68010+
                     {
                         if ( 0 == ea_mode )
                         {
@@ -2414,31 +2423,68 @@ uint64_t m68000::run()
                             }
                         }
                     }
-                    else if ( 0x31 == bits11_6 ) // divul.l (68020+)
+                    else if ( 0x31 == bits11_6 ) // divu.l / divs.l / divul.l / divsl.l (68020+)
                     {
+                        // extension word: bits 14-12 Dq, bit 11 signed, bit 10 64-bit dividend in Dr:Dq, bits 2-0 Dr.
+                        // the quotient goes to Dq and the remainder to Dr. with a 32-bit dividend, Dr == Dq means
+                        // divu.l / divs.l, which keep just the quotient. on overflow V is set and the registers are unchanged.
+
                         pc += 2;
-                        uint16_t dr_dq = getui16( pc );
-                        uint16_t dr = dr_dq & 7;
-                        uint16_t dq = ( dr_dq >> 12 ) & 7;   // really couldn't find the doc for this; lots of conflicting info online
-                        uint32_t denom = effective_value32( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
-                        if ( 0 == denom )
+                        uint16_t extension = getui16( pc );
+                        uint16_t dq = get_bits16( extension, 12, 3 );
+                        uint16_t dr = extension & 7;
+                        bool is_signed = get_bit16( extension, 11 );
+                        bool is_64 = get_bit16( extension, 10 );
+                        op_size = 2; // the divisor is a long. the size field holds 1
+                        uint32_t divisor = effective_value32( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
+                        if ( 0 == divisor )
                         {
                             if ( handle_trap( 5, pc ) )
                                 continue;
 
-                            dregs[ dq ].l = 0; // just be nice to bad apps
-                            dregs[ dr ].l = 0;
+                            dregs[ dr ].l = 0; // just be nice to bad apps
+                            dregs[ dq ].l = 0;
                         }
                         else
                         {
-                            uint32_t quotient = dregs[ dq ].l / denom;
-                            uint32_t remainder = dregs[ dq ].l % denom;
-                            dregs[ dq ].l = quotient;
-                            dregs[ dr ].l = remainder;
+                            bool overflow = false;
+                            uint32_t quotient = 0, remainder = 0;
+                            uint64_t dividend64 = ( ( (uint64_t) dregs[ dr ].l ) << 32 ) | dregs[ dq ].l;
+
+                            if ( is_signed )
+                            {
+                                int64_t dividend = is_64 ? (int64_t) dividend64 : (int64_t) (int32_t) dregs[ dq ].l;
+                                int64_t sdivisor = (int32_t) divisor;
+                                if ( INT64_MIN == dividend && -1 == sdivisor )
+                                    overflow = true;
+                                else
+                                {
+                                    int64_t q = dividend / sdivisor;
+                                    overflow = ( q > INT32_MAX || q < INT32_MIN );
+                                    quotient = (uint32_t) q;
+                                    remainder = (uint32_t) ( dividend % sdivisor ); // has the sign of the dividend
+                                }
+                            }
+                            else
+                            {
+                                uint64_t dividend = is_64 ? dividend64 : (uint64_t) dregs[ dq ].l;
+                                uint64_t q = dividend / divisor;
+                                overflow = ( q > UINT32_MAX );
+                                quotient = (uint32_t) q;
+                                remainder = (uint32_t) ( dividend % divisor );
+                            }
+
+                            setflag_v( overflow );
+                            if ( !overflow )
+                            {
+                                if ( dr != dq )
+                                    dregs[ dr ].l = remainder;
+                                dregs[ dq ].l = quotient;
+                                set_nz32( quotient );
+                            }
                         }
 
                         setflag_c( false );
-                        set_nz32( dregs[ dq ].l );
                     }
                     else if ( 0xe6 == bits11_4 ) // move usp
                     {
@@ -2614,6 +2660,8 @@ uint64_t m68000::run()
                     else // data register mode
                         dregs[ op_reg ].b = bcd_sub( dregs[ op_reg ].b, dregs[ ea_reg ].b );
                 }
+                else if ( ( 5 == op_mode || 6 == op_mode ) && ea_mode <= 1 ) // pack and unpk on the 68020+. or can't target a register this way
+                    unhandled();
                 else if ( 3 == op_mode ) // divu
                 {
                     op_size = 1; // word operation
@@ -3104,6 +3152,9 @@ uint64_t m68000::run()
             {
                 if ( 3 == op_size ) // memory rotate
                 {
+                    if ( op_reg > 3 || ea_mode <= 1 ) // bit field instructions on the 68020+. memory shifts need a memory operand
+                        unhandled();
+
                     op_size = 1; // memory rotations are always Word
                     uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                     uint16_t value = effective_value16( ea_mode, ea_reg, address );
