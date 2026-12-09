@@ -396,6 +396,14 @@ suffixed binary locations are fallback options; canonical `bin` builds win.
 For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 `x64os/x32bin/<inner-emulator>`.
 
+After building the native and nested emulators in all sibling checkouts, run
+`python3 -m unittest discover -s tests -p test_nested_clone.py -v` for the clone
+syscall regression. It checks direct `clone` rejection and successful
+`mprotect` calls on every outer ISA, `clone3` thread rejection and pthread
+fallback (including 68000-hosted emulators), byte order in traced flags, and
+native process spawning. The Linux guest cross-compilers are required; custom
+toolchains can be selected with the builder's `NESTED_<ISA>_CXX` overrides.
+
 ## Local m68000 cross-compilers on WSL and Windows
 
 The test build launchers prefer GCC 16.2.0 on WSL, Linux, macOS, and Windows,

@@ -2327,6 +2327,7 @@ static const StoRV SparcToRiscV[] = // per https://gpages.juszkiewicz.com.pl/sys
     { 58, emulator_sys_readlink },
     { 71, SYS_mmap },
     { 73, SYS_munmap },
+    { 74, SYS_mprotect },
     { 92, SYS_fcntl },
     { 95, SYS_fsync },
     { 102, SYS_sigaction },
@@ -3062,24 +3063,28 @@ void emulator_invoke_svc( CPUClass & cpu )
             // shared memory across clone3 (e.g. real thread creation) isn't
             // supported - such a child never runs under the emulator at all.
             uint64_t * pflags = (uint64_t *) cpu.getmem( ACCESS_REG( REG_ARG0 ) ); // struct clone_args starts with __u64 flags
-            tracer.Trace( "  syscall command SYS_clone3, flags %#llx\n", pflags ? swap_endian64( *pflags ) : 0 );
+            uint64_t flags = pflags ? swap_endian64( *pflags ) : 0;
+            tracer.Trace( "  syscall command SYS_clone3, flags %#llx\n", flags );
 
-#if defined( _WIN32 ) || defined( __mc68000__ )
-            // Windows and the m68k newlib host cannot fork here.
-            // Let newer libc fall back to clone(), whose unsupported-thread
-            // error is already handled by callers such as pthread_create().
-            // Use the guest's ENOSYS value: the Windows CRT uses another value.
+#if !defined( _WIN32 ) && !defined( __mc68000__ )
+            // CLONE_THREAD requires shared memory and cannot be approximated by fork.
+            // Preserve the fork-then-exec path for process-spawning callers.
+            if ( 0 == ( flags & 0x10000 ) ) // Linux CLONE_THREAD
+            {
+                int result = fork();
+                tracer.Trace( "  result of clone3-as-fork: %#x\n", result );
+                update_result_errno( cpu, result );
+                break;
+            }
+#endif
+            // Let libc fall back to clone(), or report unsupported threads.
+            // Windows and the m68k newlib host cannot fork at all.
 #ifdef SPARCOS
-            errno = 90;
+            errno = 90; // guest ENOSYS
 #else
-            errno = 38;
+            errno = 38; // guest ENOSYS (different from macOS/Windows errno)
 #endif
-            int result = -1;
-#else
-            int result = fork();
-            tracer.Trace( "  result of clone3-as-fork: %#x\n", result );
-#endif
-            update_result_errno( cpu, result );
+            update_result_errno( cpu, -1 );
             break;
         }
         case emulator_sys_pipe:
@@ -5716,9 +5721,14 @@ void emulator_invoke_svc( CPUClass & cpu )
             update_result_errno( cpu, 0 ); // report success
             break;
         }
+        case SYS_mprotect:
+        {
+            // Guest page protections are a no-op. Return success for libc callers.
+            update_result_errno( cpu, 0 );
+            break;
+        }
         case SYS_set_robust_list:
         case SYS_prlimit64:
-        case SYS_mprotect:
             // ignore for now
             break;
         case SYS_faccessat:
