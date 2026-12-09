@@ -1,33 +1,28 @@
-; Start-up routine for cpm68k program for Aztec C
-; these need to be implemented for full C runtime support:
-;   open lseek creat rename close unlink read ioctl write isatty
+; CP/M-68K startup for Aztec C 3.6b (16-bit int and size_t).
+; AZCPM.C supplies file I/O; A5 addresses small-model data.
+; The loader supplies the base page at 4(a7).
 
                 dseg
-                public  __mbot,__mtop,__mcur    ;*jd 15 Dec 86
-                public  __sbot
+                public  __mbot,__mtop,__mcur
                 public  _errno
-                public  _connum
                 public  _cls_
                 public  _defdma
 
-__mbot  ds.l    1               ; ptr to bottom of heap         *jd 15 Dec 86
-__mtop  ds.l    1               ; ptr to top of heap            *jd 15 Dec 86
-__mcur  ds.l    1               ; ptr to top of allocated heap space    *jd 15 Dec 86
-__sbot  ds.l    1               ; ptr to bottom of stack area           *jd 16 Dec 86
+__mbot  ds.l    1               ; ptr to bottom of heap
+__mtop  ds.l    1               ; ptr to top of heap
+__mcur  ds.l    1               ; ptr to top of allocated heap space
 _defdma ds.l    1               ; ptr to the default cp/m dma location / command tail length
 _errno  ds.w    1               ; place to store error numbers
-_connum ds.w    1               ; loader's number for console
 
-; used by macos code
+; putc() installs its flush/close-all callback here; exit() must invoke it.
 _cls_   ds.l    1
 arg0_value dc.b 'cpmapp',0
 
                 bss argvals,264                 ; argv[0], up to 64 arguments from a 127-byte tail, and the NULL terminator
                 bss cmdtail_copy,128            ; a copy of the command tail because it gets overwritten
 
-                public __H1_org,__H1_end        ;*jd 27 Oct 86
-                public __H2_org,__H2_end        ;*jd 27 Oct 86
-                public __H0_org,__H0_end        ;*jd 27 Oct 86
+                public __H1_org
+                public __H2_org,__H2_end
 
                 cseg
 
@@ -40,51 +35,39 @@ arg0_value dc.b 'cpmapp',0
 
 ;##################################
 .begin:
-; Assume program uses small code &/or small data
-; and that it uses A5 to access jmptabs and data
-; ...if program uses large code and large data,
-;    and you want to use A5 for other purposes (eg, register variable),
-;    delete the next line of code
-; ...if it uses a different address register, change the next line
-                move.l  #__H1_org+32766,a5      ;*jd 17 Nov 86
+; Initialize the small-model data base required by the library and compiled C code.
+                move.l  #__H1_org+32766,a5
 ; Calculate length of BSS segment and initialize address register
-                move.l  #__H2_end,d0            ;*jd 27 Oct 86
-                sub.l   #__H2_org,d0            ;*jd 27 Oct 86
+                move.l  #__H2_end,d0
+                sub.l   #__H2_org,d0
                 lsr.l   #1,d0                   ; divide length by 2 and clear words
-                beq    .2end                    ; skip if no BSS segment
+                beq     .bss_done                ; skip if no BSS segment
                 move.l  #__H2_org,a0            ; BSS base address
 
 ; Initialize BSS segment to 0. A 32-bit count: dbra only counts 16 bits and runs count+1 times.
-.2
+.clear_bss:
                 clr.w   (a0)+
                 subq.l  #1,d0
-                bne     .2
+                bne     .clear_bss
 ;
-.2end
-                move.w  #1,_connum              ; save loader's console number (after clearing BSS, which may hold it)
+.bss_done
 
 ; Initialize heap ptrs
                 move.l  4(a7),a1                ; load a pointer to the base page
                 move.l  $18(a1),d0
-                move.l  $1c(a1),d1
-                add.l   d1,d0
+                add.l   $1c(a1),d0
                 move.l  d0,__mbot               ; bottom of brk space
                 move.l  d0,__mcur               ; current brk space location
                 add.l   $20(a1),d0
                 move.l  d0,__mtop               ; top of brk space
-                add.l   #4,d0
-                move.l  d0,__sbot               ; bottom of stack
 
 ; initialize argc, argv, envp
-                move.l #1,d4                    ; argc cp/m 68k has no way of knowing the app name!
+                moveq #1,d4                     ; argc cp/m 68k has no way of knowing the app name!
                 move.l #argvals,a3              ; argv
-                clr.l d6                        ; envp
-                move.l #arg0_value,a0
-                move.l a0,(a3)
-                move.l a3,a4
-                adda.l #4,a4                    ; a4 points to the next argv to write
+                move.l #arg0_value,(a3)
+                move.l #argvals+4,a4             ; next argv slot
 
-                move.l 4(a7),a0                 ; load the base page pointer
+                move.l a1,a0                    ; base page pointer
                 adda.l #128,a0                  ; point to command tail len
                 move.l a0,_defdma
                 clr.l d3
@@ -127,7 +110,7 @@ arg0_value dc.b 'cpmapp',0
 .args_done:
                 clr.l (a4)                      ; argv[argc] = NULL per the C standard
 
-                move.l d6,-(a7)                 ; push main()'s 3 arguments on the stack
+                clr.l -(a7)                     ; envp: CP/M has no environment
                 move.l a3,-(a7)
                 move.w d4,-(a7)                 ; argc is a word
 
@@ -141,7 +124,6 @@ arg0_value dc.b 'cpmapp',0
 
 ;##################################
 _exit:                                          ; C exit(). this library has no exit() of its own
-;                dc.w    $a9f4                   ; macos toolbox a-line ExitToShell
 
                 move.l _cls_,d0                 ; stdio (putc) sets cls_ to its flush/close-all routine
                 beq .no_cls
@@ -151,9 +133,7 @@ _exit:                                          ; C exit(). this library has no 
 .no_cls:
                 jsr _azclose                    ; close raw files so CP/M records their sizes
 
-                clr.l d1                        ; clear the high bits of the exit code
-                move.w 4(a7),d1                 ; move the exit code to d1 and invoke the cp/m 68k exit trap
-                clr.l d0
+                clr.l d0                        ; BDOS System Reset has no exit-status argument
                 trap #2
 
 ;##################################
