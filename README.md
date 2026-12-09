@@ -412,8 +412,8 @@ and `gcc-8.2.0`. Both target `m68k-elf` with `-mcpu=68000`, matching the
 custom startup code and `newlib68.c` syscall layer in `c_tests`.
 
 Run `./mall.sh` or `mall.bat` from `c_tests` to build the test cases and
-nested emulator. Both run `c_tests/build-tests.py`, which builds them in
-parallel (`BUILD_JOBS` limits the jobs) and holds the lists of test apps.
+nested emulator. Both share one pool of build jobs across all selected
+optimization levels. Set `BUILD_JOBS` to limit total concurrency.
 With no arguments, C/C++ tests build at `-O0`, `-O1`, `-O2`, `-O3`, and
 `-Ofast` into `c_tests/bin0`, `bin1`, `bin2`, `bin3`, and `binfast`,
 respectively. Assembly guests and the nested emulator build once. The default

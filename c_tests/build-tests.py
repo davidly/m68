@@ -1,8 +1,8 @@
 """Build the c_tests guest programs and the 68000-hosted m68 concurrently.
 
 mall.sh and mall.bat call this; it runs the same compiler commands as m.sh/m.bat,
-ma.sh/ma.bat and mm68.sh/mm68.bat, but assembles m68start.o and compiles
-newlib68.c once per flag set instead of once per test.
+ma.sh/ma.bat and mm68.sh/mm68.bat, but assembles m68start.o once and compiles
+newlib68.c once per flag set. One worker pool handles all optimization levels.
 """
 import argparse
 import concurrent.futures
@@ -120,40 +120,48 @@ class Builder:
         self.run([[str(self.tc['gcc']), *self.m68_flags(), source, '-S', '-fverbose-asm', '-o', output]], output)
 
 
-def build(apps, asm_apps, with_m68, builder, jobs, copy_legacy):
-    tc = builder.tc
-    builder.output.mkdir(exist_ok=True)
-    builder.run([[str(tc['assembler']), '-mcpu=68000', 'm68start.s', '-o', builder.startup]], 'm68start')
-
+def build(apps, asm_apps, with_m68, builders, primary, jobs):
+    for builder in builders:
+        builder.output.mkdir(exist_ok=True)
+    primary.run([[str(primary.tc['assembler']), '-mcpu=68000', 'm68start.s', '-o', primary.startup]], 'm68start')
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        app_newlib = pool.submit(builder.newlib, builder.app_flags(), 'newlib68_app') if apps or asm_apps else None
-        m68_newlib = pool.submit(builder.newlib, builder.m68_flags(), 'newlib68_m68') if with_m68 else None
+        m68_newlib = pool.submit(primary.newlib, primary.m68_flags(), 'newlib68_m68') if with_m68 else None
+        app_setup = {
+            builder.opt: pool.submit(builder.newlib, builder.app_flags(), 'newlib68_app_' + builder.opt)
+            for builder in builders if apps or (builder is primary and asm_apps)
+        }
+        # Finish the short setup tasks before submitting compiles, so workers
+        # are never occupied waiting for their prerequisites.
+        app_newlib = {opt: future.result() for opt, future in app_setup.items()}
         tasks = {}
         if with_m68:
-            # The nested emulator is the slowest job, so it starts first.
-            tasks[pool.submit(lambda: builder.build_m68(m68_newlib.result()))] = 'm68'
+            tasks[pool.submit(primary.build_m68, m68_newlib.result())] = 'm68'
+        # Start the expensive ttypes compiles together instead of leaving one
+        # at the end of each optimization level.
+        for app in sorted(apps, key=lambda app: app != 'ttypes'):
+            for builder in builders:
+                future = pool.submit(builder.build_c, app, app_newlib[builder.opt])
+                tasks[future] = '%s (-O%s)' % (app, builder.opt)
+        if with_m68:
             for source, output in (('../m68.cxx', 'm68.s'), ('../m68000.cxx', 'm68000.s'), ('newlib68.c', 'newlib68.s')):
-                tasks[pool.submit(builder.m68_listing, source, output)] = output
-        for app in apps:
-            tasks[pool.submit(lambda app=app: builder.build_c(app, app_newlib.result()))] = app
+                tasks[pool.submit(primary.m68_listing, source, output)] = output
         for app in asm_apps:
-            tasks[pool.submit(lambda app=app: builder.build_asm(app, app_newlib.result()))] = app
+            tasks[pool.submit(primary.build_asm, app, app_newlib[primary.opt])] = '%s (-O%s)' % (app, primary.opt)
         failures = []
         for future in concurrent.futures.as_completed(tasks):
             try:
                 future.result()
                 print('built ' + tasks[future], flush=True)
             except Exception as error:
-                failures.append(str(error))
+                failures.append('%s: %s' % (tasks[future], error))
         for failure in failures:
             print(failure, file=sys.stderr)
         if failures:
             return 1
 
-    if copy_legacy:
-        for app in apps + asm_apps:
-            elf = app + '.elf'
-            shutil.copy2(builder.output / elf, ROOT / elf)
+    for app in apps + asm_apps:
+        elf = app + '.elf'
+        shutil.copy2(primary.output / elf, ROOT / elf)
     return 0
 
 
@@ -189,18 +197,11 @@ def main():
     m68_opt = args.m68_opt or ('3' if toolchain['host'] == 'windows' else legacy_opt)
     with tempfile.TemporaryDirectory(prefix='m68-mall-') as work:
         try:
-            for opt in levels:
-                primary = opt == legacy_opt
-                level_asm = asm_apps if primary else []
-                level_m68 = with_m68 and primary
-                if not (apps or level_asm or level_m68):
-                    continue
-                print('Building with GCC %s -O%s using %d jobs' %
-                      (toolchain['version'], opt, args.jobs), flush=True)
-                if build(apps, level_asm, level_m68, Builder(toolchain, opt, m68_opt, Path(work)),
-                         args.jobs, primary):
-                    return 1
-            return 0
+            builders = {opt: Builder(toolchain, opt, m68_opt, Path(work))
+                        for opt in levels if apps or opt == legacy_opt}
+            print('Building with GCC %s at %s using %d jobs' %
+                  (toolchain['version'], ', '.join('-O' + opt for opt in builders), args.jobs), flush=True)
+            return build(apps, asm_apps, with_m68, list(builders.values()), builders[legacy_opt], args.jobs)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(str(error), file=sys.stderr)
             return 1
