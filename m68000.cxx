@@ -635,7 +635,7 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
                     tracer.Trace( "trap %#u + 32 = %#u\n", op & 0xf, ( op & 0xf ) + 32 );
                 else if ( 0x11 == bits11_7 && 0 == ea_mode ) // ext
                     tracer.Trace( "ext.%c d%u\n", opbit( 6 ) ? 'l' : 'w', ea_reg );
-                else if ( 0xa == bits11_8 ) // tst
+                else if ( 0xa == bits11_8 && 3 != op_size ) // tst. size 3 is tas
                     tracer.Trace( "tst.%c, %s\n", get_size( op_size ), effective_string( ea_mode, ea_reg, op_size ) );
                 else if ( 0x1ca == bits11_3 ) // link
                     tracer.Trace( "link a%u, #%d\n", ea_reg, (int32_t) (int16_t) getui16( pc + 2 ) );
@@ -708,7 +708,7 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
                     tracer.Trace( "nbcd %s\n", effective_string( ea_mode, ea_reg, op_size ) );
                 }
                 else if ( 0x2b == bits11_6 ) // tas
-                    tracer.Trace( "tas %s\n", effective_string( ea_mode, ea_reg, op_size ) );
+                    tracer.Trace( "tas %s\n", effective_string( ea_mode, ea_reg, 0 ) );
                 else
                     unhandled();
             }
@@ -2021,7 +2021,7 @@ uint64_t m68000::run()
                         }
                         perhaps_restore_usermode_state();
                     }
-                    else if ( 0xa == bits11_8 ) // tst
+                    else if ( 0xa == bits11_8 && 3 != op_size ) // tst. size 3 is tas, handled below
                     {
                         uint32_t val = effective_address( ea_mode, ea_reg, op_size );
 
@@ -2460,6 +2460,8 @@ uint64_t m68000::run()
                     }
                     else if ( 0x2b == bits11_6 ) // tas
                     {
+                        op_size = 0; // byte operation. the size field holds 3
+
                         if ( 0 == ea_mode )
                         {
                             set_nzcv8( dregs[ ea_reg ].b );

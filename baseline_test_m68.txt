@@ -6538,6 +6538,19 @@ chk trap invocations (2 expected): 2
 tchk completed with great success
 test tsh
 success
+test ttas
+d0 00        before 12345600 after 12345680 ccr 14 a0 delta 0
+d0 80        before 12345680 after 12345680 ccr 08 a0 delta 0
+d0 7f        before ffffff7f after ffffffff ccr 10 a0 delta 0
+d0 ff        before 000000ff after 000000ff ccr 18 a0 delta 0
+(a0)         before 00112233 after 80112233 ccr 14 a0 delta 0
+(a0) 80      before 80112233 after 80112233 ccr 08 a0 delta 0
+(a0)+        before 01020304 after 81020304 ccr 00 a0 delta 1
+-(a0)        before 7f020304 after ff020304 ccr 10 a0 delta -1
+4(a0)        before 00ffffff after 80ffffff ccr 14 a0 delta 0
+0(a0,d1.w)   before aabb80dd after aabb80dd ccr 08 a0 delta 0
+abs.l        before c0000000 after c0000000 ccr 18 a0 delta 0
+tas completed with great success
 test taux
 ID  NAME               DATATYPE         VALUE
 --  ----               --------         -----
