@@ -51,7 +51,7 @@ def select_toolchain(version=None, host=None):
     raise FileNotFoundError('No m68k-elf GCC and assembler found; install GCC 16.2.0 or 8.2.0, or set GCCPATH')
 
 
-def compile_command(app, opt, toolchain):
+def compile_flags(app, opt, toolchain):
     version = toolchain['version']
     if app == 'ttypes' and version == '8.2.0' and opt == '1':
         opt = '2'  # GCC 8.2 xfgnulib's out-of-line LDBL_MIN conversion is broken.
@@ -59,21 +59,32 @@ def compile_command(app, opt, toolchain):
              '-ffunction-sections', '-fdata-sections']
     if app == 'm68':
         flags += ['-DTARGET_BIG_ENDIAN', '-DM68', '-DNDEBUG']
-        sources = [str(ROOT.parent / 'm68.cxx'), str(ROOT.parent / 'm68000.cxx')]
     else:
         flags += ['-fexceptions']
         if toolchain['host'] == 'windows' and version == '13.2.0':
             flags += ['-DWIN_GCC_HANG']
-        sources = [app + '.c']
     includes = ['-I.', '-I./bits', '-I' + toolchain['include'],
                 '-I' + str(toolchain['prefix'] / 'm68k-elf/include'), '-I' + str(ROOT.parent)]
-    flags += includes
-    command = [str(toolchain['gcc']), *flags, *sources, 'nlcpm.c', '-l:startcpm.o', '-L./',
+    return flags + includes
+
+
+def uses_compat(toolchain):
+    return int(toolchain['version'].split('.')[0]) < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0'
+
+
+def compile_command(app, opt, toolchain, runtime=None):
+    flags = compile_flags(app, opt, toolchain)
+    sources = ([str(ROOT.parent / 'm68.cxx'), str(ROOT.parent / 'm68000.cxx')]
+               if app == 'm68' else [app + '.c'])
+    runtime = runtime or dict(bsp='nlcpm.o', startup='startcpm.o', compat='m68_ieee_compat.o')
+    # -x c++ must stop before the precompiled objects, including on Windows.
+    command = [str(toolchain['gcc']), *flags, *sources, '-x', 'none',
+               str(runtime['bsp']), str(runtime['startup']),
                '-static-libgcc', '-l:libm.a', '-l:libstdc++.a', '-static', '-o', app + '.elf',
                '-Wl,--section-start=.init=' + ('0x4000' if app == 'm68' else '0xa000'),
                '-Wl,--gc-sections']
-    if int(version.split('.')[0]) < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
-        command += [str(ROOT.parent / 'c_tests/m68_ieee_compat.c'),
+    if uses_compat(toolchain):
+        command += [str(runtime['compat']),
                     '-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
     return command
 
@@ -82,27 +93,59 @@ def build_guests(apps, output, opt, toolchain, jobs):
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
 
-    def build(app):
-        work = output / app
+    def prepare(work):
         work.mkdir()
-        for name in ('nlcpm.c', 'startcpm.s', 'dirent.h'):
-            shutil.copy2(ROOT / name, work / name)
+        shutil.copy2(ROOT / 'dirent.h', work / 'dirent.h')
         for name in ('sys', 'bits'):
             shutil.copytree(ROOT / name, work / name)
-        if app != 'm68':
-            shutil.copy2(ROOT.parent / 'c_tests' / (app + '.c'), work / (app + '.c'))
-        if app == 'ff':
-            shutil.copy2(ROOT.parent / 'c_tests/fnmatch.c', work / 'fnmatch.c')
-        converter = ROOT / ('elfto68k.exe' if toolchain['host'] == 'windows' else 'elfto68k')
-        commands = [[str(toolchain['assembler']), '-mcpu=68000', 'startcpm.s', '-o', 'startcpm.o'],
-                    compile_command(app, opt, toolchain), [str(converter), app + '.elf']]
+
+    def commands_run(commands, work, label):
         env = dict(os.environ, PATH=str(toolchain['gcc'].parent) + os.pathsep + os.environ.get('PATH', ''))
         with (work / 'build.log').open('w') as log:
             for command in commands:
                 result = subprocess.run(command, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
                 if result.returncode:
                     raise RuntimeError('%s build failed (%d):\n%s' %
-                                       (app, result.returncode, flush_log(log, work)))
+                                       (label, result.returncode, flush_log(log, work)))
+
+    # This cache lasts only for this run. Header/source changes always rebuild
+    # it; the complete flags distinguish optimization, ABI, defines, and exceptions.
+    shared = output / '_runtime'
+    shared.mkdir()
+    shutil.copy2(ROOT / 'startcpm.s', shared / 'startcpm.s')
+    commands_run([[str(toolchain['assembler']), '-mcpu=68000', 'startcpm.s', '-o', 'startcpm.o']],
+                 shared, 'startup runtime')
+    keys = {}
+    for app in apps:
+        key = tuple(compile_flags(app, opt, toolchain))
+        if key not in keys:
+            keys[key] = len(keys)
+
+    def build_runtime(key):
+        work = shared / str(keys[key])
+        prepare(work)
+        shutil.copy2(ROOT / 'nlcpm.c', work / 'nlcpm.c')
+        commands = [[str(toolchain['gcc']), *key, '-c', 'nlcpm.c', '-o', 'nlcpm.o']]
+        if uses_compat(toolchain):
+            commands.append([str(toolchain['gcc']), *key, '-c',
+                             str(ROOT.parent / 'c_tests/m68_ieee_compat.c'),
+                             '-o', 'm68_ieee_compat.o'])
+        commands_run(commands, work, 'shared runtime')
+        return key, dict(bsp=work / 'nlcpm.o', startup=shared / 'startcpm.o',
+                         compat=work / 'm68_ieee_compat.o')
+
+    runtimes = {}
+
+    def build(app):
+        work = output / app
+        prepare(work)
+        if app != 'm68':
+            shutil.copy2(ROOT.parent / 'c_tests' / (app + '.c'), work / (app + '.c'))
+        if app == 'ff':
+            shutil.copy2(ROOT.parent / 'c_tests/fnmatch.c', work / 'fnmatch.c')
+        converter = ROOT / ('elfto68k.exe' if toolchain['host'] == 'windows' else 'elfto68k')
+        runtime = runtimes[tuple(compile_flags(app, opt, toolchain))]
+        commands_run([compile_command(app, opt, toolchain, runtime), [str(converter), app + '.elf']], work, app)
         if not (work / (app.upper() + '.68K')).is_file():
             raise RuntimeError('%s build did not produce its .68K executable' % app)
         (work / (app + '.elf')).unlink()
@@ -112,6 +155,7 @@ def build_guests(apps, output, opt, toolchain, jobs):
     apps = sorted(apps, key=lambda app: priority.get(app, 4))
     print('Building %d elfto68k guests with %d workers' % (len(apps), jobs), flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        runtimes.update(pool.map(build_runtime, keys))
         futures = [pool.submit(build, app) for app in apps]
         try:
             for future in concurrent.futures.as_completed(futures):

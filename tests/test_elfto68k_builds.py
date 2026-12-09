@@ -61,6 +61,12 @@ class Elfto68kBuildTests(unittest.TestCase):
         if Path(command[0]).name.startswith('m68k-elf-as'):
             (work / 'startcpm.o').write_text(app)
         elif Path(command[0]).name.startswith('m68k-elf-gcc'):
+            if '-c' in command:
+                if os.environ.get('FAIL_RUNTIME'):
+                    stdout.write('fake runtime compiler error\n')
+                    return subprocess.CompletedProcess(command, 17)
+                (work / command[command.index('-o') + 1]).write_text('runtime object')
+                return subprocess.CompletedProcess(command, 0)
             opt = next(item[2:] for item in command if item.startswith('-O'))
             events = self.root / 'events'
 
@@ -111,16 +117,42 @@ class Elfto68kBuildTests(unittest.TestCase):
             peak = max(peak, active)
         self.assertEqual(peak, 2)
         for app in ('m68', 'ba', 'ff'):
-            self.assertEqual((self.output / app / 'startcpm.o').read_text(), app)
+            self.assertFalse((self.output / app / 'startcpm.o').exists())
             self.assertEqual((self.output / app / 'build.log').read_text(), 'built ' + app + '\n')
             self.assertFalse((self.folder / (app.upper() + '.68K')).exists())
         self.assertEqual((self.output / 'ff/fnmatch.c').read_text(), 'fnmatch')
         self.assertFalse((self.folder / 'startcpm.o').exists())
+        self.assertEqual(sum(Path(c[0]).name.startswith('m68k-elf-as') for c in self.commands), 1)
 
     def test_build_failure_is_not_hidden(self):
         result = self.run_build(['ba'], FAIL_APP='ba')
         self.assertEqual(result.returncode, 1)
         self.assertIn('ba build failed (17)', result.stderr)
+
+    def test_runtime_is_shared_only_between_matching_compile_flags(self):
+        result = self.run_build(['m68', 'ba', 'ff', 'ttypes'], version='8.2.0', FAKE_VERSION='8.2.0')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        runtime = [c for c in self.commands if '-c' in c and 'nlcpm.c' in c]
+        compat = [c for c in self.commands if '-c' in c and any('m68_ieee_compat.c' in s for s in c)]
+        self.assertEqual(len(runtime), 3)  # m68, ordinary -O1, and ttypes -O2
+        self.assertEqual(len(compat), 3)
+        self.assertEqual(sum('-O2' in c for c in runtime), 1)
+        self.assertEqual(sum('-DM68' in c for c in runtime), 1)
+        links = {c[c.index('-o') + 1]: c for c in self.commands if '-static' in c}
+        def bsp(command):
+            return next(s for s in command if s.endswith('nlcpm.o'))
+        self.assertEqual(bsp(links['ba.elf']), bsp(links['ff.elf']))
+        self.assertNotEqual(bsp(links['ba.elf']), bsp(links['m68.elf']))
+        self.assertNotEqual(bsp(links['ba.elf']), bsp(links['ttypes.elf']))
+        for command in links.values():
+            first_object = command.index(bsp(command))
+            self.assertEqual(command[first_object-2:first_object], ['-x', 'none'])
+
+    def test_runtime_compile_failure_prevents_app_builds(self):
+        result = self.run_build(['ba'], FAIL_RUNTIME='1')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('shared runtime build failed (17)', result.stderr)
+        self.assertFalse(any('-static' in c for c in self.commands))
 
     def test_success_without_an_executable_is_an_error(self):
         result = self.run_build(['ba'], MISSING_APP='ba')

@@ -31,7 +31,7 @@ OPTS = ['0', '1', '2', '3', 'fast']
 CODEGENS = ['6', '8', 'a', 'd', '3', 'i', 'I', 'm', 'o', 'r', 'x']
 # These programs mutate/read shared fixtures, enumerate directories, change the
 # terminal, or measure elapsed time. Drain the worker pool before running them.
-SERIAL_APPS = set('mysort trw trw2 tmmap tdir fileops ff fopentst trename ba glob lenum tfo tenv sleeptm ttime termiosf unformatted arrays complexmath recursion characters'.split())
+SERIAL_APPS = set('mysort trw trw2 tmmap tdir fileops ff fopentst trename ba glob lenum tfo tenv sleeptm ttime unformatted arrays complexmath recursion characters'.split())
 HOST_FOLDERS = {'armos': 'armos', 'rvos': 'rvos', 'm68': 'm68',
                 'sparcos': 'sparcos', 'x64os': 'x64os', 'x32os': 'x64os'}
 
@@ -609,9 +609,15 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
         deferred.clear()
 
     try:
-        batch, deferred = [], []
+        batch, deferred, terminals = [], [], []
         for index, case in enumerate(cases):
-            if case.timing:
+            if (case.terminal and sys.stdin.isatty() and not case.serial
+                    and not case.reads and not case.writes):
+                # Pure terminal checks need exclusive access, not an ordering
+                # barrier. Run them last so later compiler suites can overlap
+                # earlier builds. Results retain their original output slots.
+                terminals.append((index, case))
+            elif case.timing:
                 # These tests need quiet CPUs, but do not change shared state.
                 # Defer them so they do not fragment the parallel work queue.
                 deferred.append((index, case))
@@ -628,6 +634,9 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
                 batch.append((index, case))
         drain(batch)
         timing_tests(deferred)
+        for index, case in terminals:
+            with preserve_terminal():
+                completed(index, runner.run(case))
     except BaseException:
         runner.stop()
         for future in active:

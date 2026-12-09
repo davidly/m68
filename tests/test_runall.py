@@ -345,6 +345,53 @@ print('first')
             results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
         self.assertEqual([r['name'] for r in results], ['early', 'terminal', 'late'])
 
+    def test_terminal_check_runs_last_alone_without_reordering_results(self):
+        early_started = threading.Event()
+        late_finished = threading.Event()
+        finished = set()
+        active = set()
+        lock = threading.Lock()
+        def run(case):
+            with lock:
+                if case.terminal:
+                    self.assertFalse(active)
+                    self.assertEqual(finished, {'early', 'late'})
+                active.add(case.name)
+            if case.name == 'early':
+                early_started.set()
+                self.assertTrue(late_finished.wait(3), 'Terminal barrier blocked later work')
+            elif case.name == 'late':
+                self.assertTrue(early_started.wait(3))
+                late_finished.set()
+            with lock:
+                active.remove(case.name)
+                finished.add(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('early', 'c'), m.Case('terminal', 'c', terminal=True), m.Case('late', 'c')]
+        with mock.patch.object(sys.stdin, 'isatty', return_value=True), \
+                mock.patch.object(m, 'preserve_terminal', side_effect=contextlib.nullcontext):
+            results = m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+        self.assertEqual([r['name'] for r in results], ['early', 'terminal', 'late'])
+
+    def test_m68_terminal_check_is_not_an_explicit_ordering_barrier(self):
+        root = RUNNER.parent
+        profile = json.loads((root / 'test_suites.json').read_text())['profiles']['m68']
+        terminal = next(case for case in m.make_cases(profile, root) if case.name == 'c/termiosf')
+        self.assertTrue(terminal.terminal)
+        self.assertFalse(terminal.serial or terminal.reads or terminal.writes)
+
+    def test_terminal_with_explicit_barrier_keeps_its_position(self):
+        order = []
+        def run(case):
+            order.append(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        cases = [m.Case('early', 'c'), m.Case('terminal', 'c', terminal=True, serial=True),
+                 m.Case('late', 'c')]
+        with mock.patch.object(sys.stdin, 'isatty', return_value=True), \
+                mock.patch.object(m, 'preserve_terminal', side_effect=contextlib.nullcontext):
+            m.execute(cases, types.SimpleNamespace(run=run, stop=lambda: None), 2)
+        self.assertEqual(order, ['early', 'terminal', 'late'])
+
     def test_independent_fixture_writers_overlap(self):
         started = {name: threading.Event() for name in ['trw', 'trw2']}
         def run(case):

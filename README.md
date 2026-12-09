@@ -259,8 +259,11 @@ Waiting for a resource does not occupy a worker, so the scheduler can run
 independent tests further down the queue.
 
 `sleeptm` runs in parallel: its busy loop stops after elapsed wall time, so it
-does not require a dedicated core. Explicit barriers and interactive terminal
-tests still drain the pool. Scripts retain a global barrier unless their segment
+does not require a dedicated core. Explicit barriers still drain the pool.
+Interactive terminal checks with no fixture dependencies run alone at the end,
+so they do not delay independent compiler suites; their transcript entries stay
+in the original order. Terminal cases with explicit barriers or fixture
+dependencies keep those ordering constraints. Scripts retain a global barrier unless their segment
 explicitly sets `serial: false` and has an audited scheduling policy.
 Noninteractive terminal tests are skipped without draining it. A checkout lock
 prevents two runners from modifying the same fixtures simultaneously. `--list` shows resource constraints and global barriers.

@@ -16,8 +16,13 @@ They require a native-host `m68k-elf` GCC toolchain with newlib and libstdc++.
 On Windows, Linux, and macOS, the suite compiles guests in parallel with up to
 four workers by default. Both `runall.bat` and `runall.sh` launch the same
 Python runner. Its build workers invoke GCC, the assembler, and the converter
-directly; Windows does not need Bash. Each build has a private directory,
-including its startup object, sources, and executable. Guests then run
+directly; Windows does not need Bash. Application sources and executables have
+private build directories. The startup assembly is built once per run, and
+`nlcpm.c` plus any IEEE compatibility helpers are compiled once per distinct
+set of compiler flags. Optimization levels, defines, and exception flags are
+kept separate, including GCC 8.2's `ttypes` workaround and the nested emulator.
+The objects are rebuilt on every run, so source and header edits cannot leave
+a stale cache. Guests then run
 serially in the historical order, preserving file-I/O behavior and baseline
 transcript order. Temporary build directories are removed when the suite exits.
 
