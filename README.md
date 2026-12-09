@@ -216,16 +216,13 @@ bash c_tests/m.sh e 2 8.2.0
 
 The default installation is `$HOME/outrun/8.2.0`. The Bash test scripts discover it automatically on macOS, so a PATH change is unnecessary. `BUILD_DIR` changes the build/download directory (default `gcc-temp-macos`); `PREFIX` changes the installation prefix. When using a custom prefix, set `GCCPATH` to that same prefix when building tests. `CC`/`CXX` can override the native Homebrew GCC 14 used to build the cross-compiler. Keep the build directory to resume completed stages; build logs are in its `logs` folder.
 
-Build all C/C++ and assembly tests at one optimization level, or all five levels, with:
+Build the C/C++ tests at all five optimization levels with:
 
 ```sh
-bash c_tests/mall.sh 2 8.2.0
-for opt in 0 1 2 3 fast; do
-    bash c_tests/mall.sh "$opt" 8.2.0
-done
+M68_GCC_VERSION=8.2.0 bash c_tests/mall.sh
 ```
 
-The C test outputs are `c_tests/<name>.elf`. `elfto68k` has separate builds and CP/M tests; its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. The converted suite defaults to `-O1` (also in `runall.bat`) to reduce build time. With GCC 8.2.0, `ttypes` retains `-O2`: the compiler's `xfgnulib` mishandles conversion of `LDBL_MIN` to `double`, affecting out-of-line long-double comparisons at `-O1`. Inlining at `-O2` avoids that path; the incorrect numeric output is not accepted into the baseline. An explicit optimization argument still selects the suite level, subject to this `-O1` exception. Historical output comparisons can include host-, compiler-, and timing-dependent differences.
+Use `bash c_tests/mall.sh 2 8.2.0` to build a single level. `elfto68k` builds and tests CP/M guests separately. Its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. The converted suite defaults to `-O1` (also in `runall.bat`) to reduce build time. With GCC 8.2.0, `ttypes` retains `-O2` because the compiler's `xfgnulib` mishandles conversion of `LDBL_MIN` to `double` in out-of-line long-double comparisons at `-O1`. Inlining at `-O2` avoids that path. An explicit optimization argument still selects the suite level, subject to this `-O1` exception.
 
 
 ## Parallel regression tests
@@ -417,14 +414,20 @@ custom startup code and `newlib68.c` syscall layer in `c_tests`.
 Run `./mall.sh` or `mall.bat` from `c_tests` to build the test cases and
 nested emulator. Both run `c_tests/build-tests.py`, which builds them in
 parallel (`BUILD_JOBS` limits the jobs) and holds the lists of test apps.
-The optional first argument selects the optimization level (default 2), and
-the optional second argument selects the GCC version.
+With no arguments, C/C++ tests build at `-O0`, `-O1`, `-O2`, `-O3`, and
+`-Ofast` into `c_tests/bin0`, `bin1`, `bin2`, `bin3`, and `binfast`,
+respectively. Assembly guests and the nested emulator build once. The default
+build also provides the traditional `c_tests/<name>.elf` files at `-O2`.
+The optional first argument selects one level and copies it to the traditional
+paths. The optional second argument selects the GCC version.
 For example, `mall.bat 2 8.2.0` explicitly selects the older compiler.
-`M68_GCC_VERSION` sets the version when no argument is supplied. Bash scripts
-also accept `GCCPATH` to override the installation prefix.
-The root `runall.sh` / `runall.bat` use the Python runner; `--suite c`
-selects these compiled tests, and `--no-compare` validates execution
-without comparing historical output.
+`M68_GCC_VERSION` sets the version when no argument is supplied. Set
+`GCCPATH` to override the installation prefix.
+The root `runall.sh` and `runall.bat` run all five C/C++ variants. Use
+`--suite c` for the ELF tests or `--opt fast` to select only the fast
+variant. The runner checks every selected variant's exit status and records
+its output. The full run compares the `-O2` cases against the historical
+baseline alongside the assembly, legacy, and recursive suites.
 
 ## Host builds on Linux and macOS
 

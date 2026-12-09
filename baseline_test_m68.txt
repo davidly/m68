@@ -681,7 +681,7 @@ testing wcsstr
 tstr completed with great success
 test targs
 argc: 1
-argv[ 0 ]: 'c_tests/targs.elf'
+argv[ 0 ]: 'c_tests/bin2/targs.elf'
 penv[ 0 ]: 'OS=M68'
 test tbits
 uint8_t:
@@ -4088,7 +4088,7 @@ pass 8 with element count 127
 pass 9 with element count 128
 pass 10 with element count 129
 pass 11 with element count 701
-c_tests/trw2.elf completed with great success
+c_tests/bin2/trw2.elf completed with great success
 test terrno
 errno opening a file for read that doesn't exist: 2 (2 file not found expected)
 errno doing write to stdin file descriptor: 13. (13 permission denied expected)
@@ -6575,7 +6575,7 @@ ID  NAME               DATATYPE         VALUE
 12  AT_EUID            uid_t            0x696a6559  (1768580441)
 13  AT_GID             gid_t            0x65616863  (1700882531)
 14  AT_EGID            gid_t            0x6e696873  (1852401779)
-31  AT_EXECFN          string address   0x282f2a9  "/home/davidly/github/m68/c_tests/taux.elf"
+31  AT_EXECFN          string address   0x282f2a9  "/home/davidly/github/m68/c_tests/bin2/taux.elf"
 1768489065 UNKNOWN            unknown          0xbe58
 15  AT_PLATFORM        string address   0x282f2d3  "m68knommu"
 0   AT_NULL            terminator       0x0
@@ -9666,7 +9666,7 @@ test ff . ff.c
 /home/davidly/github/m68/c_tests/ff.c
 test targs a bb ccc dddd
 argc: 5
-argv[ 0 ]: 'c_tests/targs.elf'
+argv[ 0 ]: 'c_tests/bin2/targs.elf'
 argv[ 1 ]: 'a'
 argv[ 2 ]: 'bb'
 argv[ 3 ]: 'ccc'

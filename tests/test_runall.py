@@ -376,7 +376,7 @@ print('first')
     def test_m68_terminal_check_is_not_an_explicit_ordering_barrier(self):
         root = RUNNER.parent
         profile = json.loads((root / 'test_suites.json').read_text())['profiles']['m68']
-        terminal = next(case for case in m.make_cases(profile, root) if case.name == 'c/termiosf')
+        terminal = next(case for case in m.make_cases(profile, root) if case.name == 'c/bin2/termiosf')
         self.assertTrue(terminal.terminal)
         self.assertFalse(terminal.serial or terminal.reads or terminal.writes)
 
@@ -556,6 +556,26 @@ print('first')
         self.assertTrue(cases[-1].serial)
         self.assertEqual(cases[-1].steps[2].args,['-a:6','-x','c_tests/tp.bas'])
         self.assertEqual(cases[-1].steps[3].binary,'c_tests/clangbin2/ba')
+
+    def test_baseline_uses_selected_levels_and_checks_other_exit_statuses(self):
+        config = self.config()
+        profile = config['profiles']['demo']
+        profile['suites'][0].update(opts=['0', '2'], segments=[
+            {'kind': 'once', 'name': 'echo', 'binary': 'echo{opt}.py', 'label': 'test echo'},
+        ])
+        profile['outputs'][0]['baseline_opts'] = ['2']
+        (self.root / 'test_suites.json').write_text(json.dumps(config))
+        (self.root / 'baseline.txt').write_text('test echo\nhello\n')
+        self.script('echo0.py', 'print("extra")\n')
+        self.script('echo2.py', 'print("hello")\n')
+        code, output = self.invoke()
+        self.assertEqual(code, 0, output)
+        transcript = (self.root / 'output/result.txt').read_text()
+        self.assertIn('=== c/bin0/echo ===\ntest echo\nextra', transcript)
+        self.assertIn('test echo\nhello', transcript)
+        self.script('echo0.py', 'raise SystemExit(1)\n')
+        code, output = self.invoke()
+        self.assertEqual(code, 1, output)
 
     def test_checkout_metadata_is_portable_but_filenames_and_sizes_are_checked(self):
         old = ('rw-r--r-- 123 2026-01-02 03:04:05 /Users/david/OneDrive/sparcos/c_tests/ff.c\n'

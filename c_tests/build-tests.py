@@ -23,6 +23,7 @@ C_APPS = '''hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao
             na termiosf wumpus taux'''.split()
 
 ASM_APPS = 'tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas tdivl'.split()
+OPTS = ('0', '1', '2', '3', 'fast')
 
 
 def load_toolchain_selector():
@@ -39,6 +40,8 @@ class Builder:
         self.opt = opt
         self.m68_opt = m68_opt
         self.work = work
+        self.startup = str(work / 'm68start.o')
+        self.output = ROOT / ('bin' + opt)
         self.windows = toolchain['host'] == 'windows'
         version = toolchain['version']
         self.includes = ['-I.', '-I./bits', '-I' + toolchain['include'],
@@ -87,18 +90,28 @@ class Builder:
                 *self.ldflags, *compat, *self.compat_flags]
 
     def build_c(self, app, newlib):
-        self.run([self.link(self.app_flags(), [app + '.c'], [str(newlib), 'm68start.o'], app + '.elf')], app)
+        flags = self.app_flags()
+        if app == 'nantst' and self.opt == 'fast':
+            # This test inspects NaNs, infinities, and signed zeros.
+            flags.append('-fno-fast-math')
+        if app == 'ttypes' and self.opt in ('3', 'fast'):
+            # Inlining tstOverflows at these levels can produce an invalid
+            # 64-bit add on the GCC m68k backend (adddi3 in postreload).
+            flags.append('-fno-inline')
+        self.run([self.link(flags, [app + '.c'], [str(newlib), self.startup],
+                            str(self.output / (app + '.elf')))], app)
 
     def build_asm(self, app, newlib):
         obj = str(self.work / (app + '.o'))
         self.run([[str(self.tc['assembler']), '-mcpu=68000', app + '.s', '-o', obj],
-                  self.link(self.app_flags(), [], [str(newlib), 'm68start.o', obj], app + '.elf',
+                  self.link(self.app_flags(), [], [str(newlib), self.startup, obj],
+                            str(self.output / (app + '.elf')),
                             ['-static-libgcc'])], app)
 
     def build_m68(self, newlib):
         options = [] if self.windows else ['-static-libgcc']
         self.run([self.link(self.m68_flags(), ['../m68.cxx', '../m68000.cxx'],
-                            [str(newlib), 'm68start.o'], 'm68', options)], 'm68')
+                            [str(newlib), self.startup], 'm68', options)], 'm68')
         (ROOT.parent / 'bin').mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'm68', ROOT.parent / 'bin' / 'm68')
 
@@ -107,9 +120,10 @@ class Builder:
         self.run([[str(self.tc['gcc']), *self.m68_flags(), source, '-S', '-fverbose-asm', '-o', output]], output)
 
 
-def build(apps, asm_apps, with_m68, builder, jobs):
+def build(apps, asm_apps, with_m68, builder, jobs, copy_legacy):
     tc = builder.tc
-    builder.run([[str(tc['assembler']), '-mcpu=68000', 'm68start.s', '-o', 'm68start.o']], 'm68start')
+    builder.output.mkdir(exist_ok=True)
+    builder.run([[str(tc['assembler']), '-mcpu=68000', 'm68start.s', '-o', builder.startup]], 'm68start')
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         app_newlib = pool.submit(builder.newlib, builder.app_flags(), 'newlib68_app') if apps or asm_apps else None
@@ -136,19 +150,19 @@ def build(apps, asm_apps, with_m68, builder, jobs):
         if failures:
             return 1
 
-    if builder.windows:
-        # runems.bat runs these from bin2 inside nested emulators.
-        (ROOT / 'bin2').mkdir(exist_ok=True)
-        for elf in ROOT.glob('*.elf'):
-            shutil.copy2(elf, ROOT / 'bin2' / elf.name)
+    if copy_legacy:
+        for app in apps + asm_apps:
+            elf = app + '.elf'
+            shutil.copy2(builder.output / elf, ROOT / elf)
     return 0
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('opt', nargs='?', default='2', choices=['0', '1', '2', '3', 'fast'])
+    parser.add_argument('opt', nargs='?', choices=OPTS, help='build one optimization level (default: all five)')
     parser.add_argument('gccver', nargs='?', default='')
-    parser.add_argument('--m68-opt', help='optimization level for the nested m68 (default: opt, 3 on Windows)')
+    parser.add_argument('--m68-opt', choices=OPTS,
+                        help='optimization level for the nested m68 (default: 3 on Windows, otherwise opt or 2)')
     parser.add_argument('--only', nargs='+', metavar='APP',
                         help='build just these tests (m68 for the nested emulator)')
     parser.add_argument('-j', '--jobs', type=int, default=int(os.environ.get('BUILD_JOBS', os.cpu_count() or 1)))
@@ -170,12 +184,23 @@ def main():
     except FileNotFoundError as error:
         print(str(error), file=sys.stderr)
         return 77
-    m68_opt = args.m68_opt or ('3' if toolchain['host'] == 'windows' else args.opt)
-    print('Building %d tests with GCC %s -O%s using %d jobs' %
-          (len(apps) + len(asm_apps) + with_m68, toolchain['version'], args.opt, args.jobs), flush=True)
+    legacy_opt = args.opt or '2'
+    levels = (args.opt,) if args.opt else OPTS
+    m68_opt = args.m68_opt or ('3' if toolchain['host'] == 'windows' else legacy_opt)
     with tempfile.TemporaryDirectory(prefix='m68-mall-') as work:
         try:
-            return build(apps, asm_apps, with_m68, Builder(toolchain, args.opt, m68_opt, Path(work)), args.jobs)
+            for opt in levels:
+                primary = opt == legacy_opt
+                level_asm = asm_apps if primary else []
+                level_m68 = with_m68 and primary
+                if not (apps or level_asm or level_m68):
+                    continue
+                print('Building with GCC %s -O%s using %d jobs' %
+                      (toolchain['version'], opt, args.jobs), flush=True)
+                if build(apps, level_asm, level_m68, Builder(toolchain, opt, m68_opt, Path(work)),
+                         args.jobs, primary):
+                    return 1
+            return 0
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(str(error), file=sys.stderr)
             return 1

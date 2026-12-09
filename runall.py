@@ -116,8 +116,10 @@ def make_cases(profile, root):
 
     for suite in profile['suites']:
         sid = suite['id']
+        suite_opts = suite.get('opts', [''])
         for segment in suite['segments']:
             kind = segment['kind']
+            opts = segment.get('opts', suite_opts)
             if kind == 'script':
                 add(Case(sid + '/runall', sid, suite.get('cwd', '.'),
                     [Step(script=segment.get('script', 'runall'), transcript=segment['transcript'])],
@@ -130,17 +132,22 @@ def make_cases(profile, root):
                         serial=True, app=folder, phase=segment.get('phase', 0)), segment)
                 continue
             if kind == 'once':
-                add(Case(segment['name'], sid, segment.get('cwd', suite.get('cwd', '.')),
-                    [Step(binary=segment['binary'], args=segment.get('args', []),
-                          label=segment.get('label', ''), stdin=segment.get('stdin', ''),
-                          emulator_args=segment.get('emulator_args', []), expected=segment.get('expected', 0))],
-                    serial=segment.get('serial', True), app=segment['name'], phase=segment.get('phase', 0)), segment)
+                for opt in opts:
+                    app = segment['name']
+                    name = '/'.join((sid, 'bin' + opt, app)) if opt else app
+                    binary = segment['binary'].replace('{opt}', opt)
+                    add(Case(name, sid, segment.get('cwd', suite.get('cwd', '.')),
+                        [Step(binary=binary, args=segment.get('args', []),
+                              label=segment.get('label', ''), stdin=segment.get('stdin', ''),
+                              emulator_args=segment.get('emulator_args', []), expected=segment.get('expected', 0))],
+                        serial=segment.get('serial', True), app=app, opt=opt,
+                        phase=segment.get('phase', 0)), segment)
                 continue
             apps = words(segment['apps'])
             for app in apps:
                 if segment.get('if_source') and not (root / segment['if_source'].format(app=app)).is_file():
                     continue
-                for opt in segment.get('opts', ['']):
+                for opt in opts:
                     compilers = segment.get('compilers', [''])
                     special = segment.get('special', False)
                     # A BASIC group owns its unlabelled code-generation output;
@@ -732,7 +739,18 @@ def main(argv=None, root=None):
                 else:
                     group = [r for r in combined if r['suite'] in output['suites']]
                 results.extend(group)
-                transcript = stamp + '\n' + ''.join(r['stdout'] for r in group) + datetime.datetime.now().astimezone().isoformat() + '\n'
+                end_stamp = datetime.datetime.now().astimezone().isoformat()
+                baseline_opts = output.get('baseline_opts')
+                sections = []
+                baseline_sections = []
+                for case, result in zip(chosen, group):
+                    stdout = result['stdout']
+                    if not baseline_opts or case.opt in baseline_opts:
+                        baseline_sections.append(stdout)
+                    if baseline_opts and case.opt and stdout:
+                        stdout = '=== ' + case.name + ' ===\n' + stdout
+                    sections.append(stdout)
+                transcript = stamp + '\n' + ''.join(sections) + end_stamp + '\n'
                 destination = output_root / output['path']
                 atomic_write(destination, transcript)
                 errors = ''.join('=== ' + r['name'] + ' ===\n' + r['stderr'] for r in group if r['stderr'])
@@ -755,7 +773,7 @@ def main(argv=None, root=None):
                         opener = gzip.open if baseline.suffix == '.gz' else open
                         with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
                             reference_text = reference.read()
-                        actual_text = transcript
+                        actual_text = stamp + '\n' + ''.join(baseline_sections) + end_stamp + '\n'
                         if linux_baseline:
                             checkout = root.as_posix()
                             actual_text = actual_text.replace(checkout + '/', '<checkout>/')

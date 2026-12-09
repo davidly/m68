@@ -24,15 +24,44 @@
         },
         {
           "id": "c",
+          "opts": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "fast"
+          ],
           "segments": [
             {
               "kind": "matrix",
-              "apps": "hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao tcmp ttypes tarray trw trw2 terrno mm_old ttime fileops tpi t_setjmp td tf tap tphi mm ts glob nantst pis tfo sleeptm nqueens nq1d tdir fopentst lenum tex trename tmmap termiosf tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas tdivl taux",
+              "apps": "hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao tcmp ttypes tarray trw trw2 terrno mm_old ttime fileops tpi t_setjmp td tf tap tphi mm ts glob nantst pis tfo sleeptm nqueens nq1d tdir fopentst lenum tex trename tmmap termiosf",
               "compilers": [
-                ""
+                "bin"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}.elf",
+              "label": "test {app}",
+              "special": false,
+              "phase": 1
+            },
+            {
+              "kind": "matrix",
+              "apps": "tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas tdivl",
+              "compilers": [
+                "bin"
               ],
               "opts": [
-                ""
+                "2"
+              ],
+              "binary": "c_tests/{compiler}{opt}/{app}.elf",
+              "label": "test {app}",
+              "special": false,
+              "phase": 1
+            },
+            {
+              "kind": "matrix",
+              "apps": "taux",
+              "compilers": [
+                "bin"
               ],
               "binary": "c_tests/{compiler}{opt}/{app}.elf",
               "label": "test {app}",
@@ -42,7 +71,7 @@
             {
               "kind": "once",
               "name": "an",
-              "binary": "c_tests/an.elf",
+              "binary": "c_tests/bin{opt}/an.elf",
               "args": [
                 "-t",
                 "david",
@@ -55,7 +84,7 @@
             {
               "kind": "once",
               "name": "ba",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-q",
                 "c_tests/tp.bas"
@@ -67,7 +96,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-6",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:6",
                 "-q",
@@ -81,7 +110,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-8",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:8",
                 "-q",
@@ -95,7 +124,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-a",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:a",
                 "-q",
@@ -109,7 +138,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-d",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:d",
                 "-q",
@@ -123,7 +152,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-3",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:3",
                 "-q",
@@ -137,7 +166,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-i",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:i",
                 "-q",
@@ -151,7 +180,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-I",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:I",
                 "-q",
@@ -165,7 +194,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-m",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:m",
                 "-q",
@@ -179,7 +208,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-o",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:o",
                 "-q",
@@ -193,7 +222,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-r",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:r",
                 "-q",
@@ -207,7 +236,7 @@
             {
               "kind": "once",
               "name": "ba-codegen-x",
-              "binary": "c_tests/ba.elf",
+              "binary": "c_tests/bin{opt}/ba.elf",
               "args": [
                 "-a:x",
                 "-q",
@@ -221,7 +250,7 @@
             {
               "kind": "once",
               "name": "tgets",
-              "binary": "c_tests/tgets.elf",
+              "binary": "c_tests/bin{opt}/tgets.elf",
               "args": [],
               "label": "running tgets with redirected stdin",
               "cwd": ".",
@@ -231,7 +260,7 @@
             {
               "kind": "once",
               "name": "ff",
-              "binary": "c_tests/ff.elf",
+              "binary": "c_tests/bin{opt}/ff.elf",
               "args": [
                 ".",
                 "ff.c"
@@ -243,7 +272,7 @@
             {
               "kind": "once",
               "name": "targs-extra",
-              "binary": "c_tests/targs.elf",
+              "binary": "c_tests/bin{opt}/targs.elf",
               "args": [
                 "a",
                 "bb",
@@ -369,7 +398,11 @@
             "recursive"
           ],
           "whitespace": "all",
-          "ignore_blank_lines": true
+          "ignore_blank_lines": true,
+          "baseline_opts": [
+            "",
+            "2"
+          ]
         },
         {
           "path": "elfto68k/test_elfto68k.txt",
