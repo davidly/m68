@@ -150,14 +150,8 @@ rm -f FF.68K 2>/dev/null
 date_time=$(date)
 echo "$date_time" >>$outputfile
 
-# The baseline was captured on Windows. Compare program output, excluding
-# run timestamps, MSVC's source-name banner and the elapsed-time measurement.
-comparison_output() {
-    sed -E \
-        -e '/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) ([[:alpha:]]{3} +[0-9]|[0-9]{2}\/[0-9]{2}\/[0-9]{4})/d' \
-        -e '/^elfto68k\.cxx[[:space:]]*$/d' \
-        -e '/^[0-9,]+ ms for [0-9]+ iterations[[:space:]]*$/d' "$1"
-}
+# These references differ by guest compiler, regardless of the host OS.
+# The parent runner performs its own comparison when invoking this as a child.
 if [ "${EMULATOR_RUNALL_CHILD:-}" != "1" ]; then
-    diff --ignore-all-space <(comparison_output "baseline_$outputfile") <(comparison_output "$outputfile")
+    "${PYTHON:-python3}" ./compare-baseline.py "$gccver" "$outputfile"
 fi
