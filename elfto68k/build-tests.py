@@ -1,0 +1,158 @@
+"""Build elfto68k guests concurrently, keeping every job's files private."""
+import argparse
+import concurrent.futures
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+
+
+def host_name():
+    return 'windows' if os.name == 'nt' else ('macos' if sys.platform == 'darwin' else 'linux')
+
+
+def select_toolchain(version=None, host=None):
+    host = host or host_name()
+    suffix = '.exe' if host == 'windows' else ''
+    explicit = version or os.environ.get('M68_GCC_VERSION')
+    override = os.environ.get('GCCPATH')
+    candidates = []
+    if override:
+        prefix = Path(override).expanduser()
+        candidates.append(prefix if prefix.is_absolute() else ROOT / prefix)
+    else:
+        for selected in ([explicit] if explicit else ['16.2.0', '8.2.0']):
+            folders = ['gcc-' + selected] if host == 'windows' else [
+                'gcc-' + selected + '-' + host,
+                'gcc-' + selected + '-' + ('mac' if host == 'macos' else host)]
+            candidates += [ROOT.parent / folder for folder in folders]
+            if host != 'windows':
+                candidates += [Path.home() / 'outrun' / selected,
+                               Path.home() / 'outrun' / ('gcc-' + selected)]
+        found = shutil.which('m68k-elf-gcc' + suffix)
+        if found:
+            prefix = Path(found).resolve().parent.parent
+            actual = subprocess.check_output([str(prefix / 'bin' / ('m68k-elf-gcc' + suffix)),
+                                              '-dumpfullversion', '-dumpversion'], text=True).strip()
+            if not explicit or actual == explicit:
+                candidates.append(prefix)
+    for prefix in candidates:
+        gcc = prefix / 'bin' / ('m68k-elf-gcc' + suffix)
+        assembler = prefix / 'bin' / ('m68k-elf-as' + suffix)
+        if gcc.is_file() and assembler.is_file():
+            gcc, assembler = gcc.resolve(), assembler.resolve()
+            actual = subprocess.check_output([str(gcc), '-dumpfullversion', '-dumpversion'], text=True).strip()
+            include = subprocess.check_output([str(gcc), '-print-file-name=include'], text=True).strip()
+            return dict(gcc=gcc, assembler=assembler, version=actual, include=include,
+                        prefix=gcc.parent.parent, host=host)
+    raise FileNotFoundError('No m68k-elf GCC and assembler found; install GCC 16.2.0 or 8.2.0, or set GCCPATH')
+
+
+def compile_command(app, opt, toolchain):
+    version = toolchain['version']
+    if app == 'ttypes' and version == '8.2.0' and opt == '1':
+        opt = '2'  # GCC 8.2 xfgnulib's out-of-line LDBL_MIN conversion is broken.
+    flags = ['-mcpu=68000', '-x', 'c++', '-fno-use-cxa-atexit', '-O' + opt,
+             '-ffunction-sections', '-fdata-sections']
+    if app == 'm68':
+        flags += ['-DTARGET_BIG_ENDIAN', '-DM68', '-DNDEBUG']
+        sources = [str(ROOT.parent / 'm68.cxx'), str(ROOT.parent / 'm68000.cxx')]
+    else:
+        flags += ['-fexceptions']
+        if toolchain['host'] == 'windows' and version == '13.2.0':
+            flags += ['-DWIN_GCC_HANG']
+        sources = [app + '.c']
+    includes = ['-I.', '-I./bits', '-I' + toolchain['include'],
+                '-I' + str(toolchain['prefix'] / 'm68k-elf/include'), '-I' + str(ROOT.parent)]
+    flags += includes
+    command = [str(toolchain['gcc']), *flags, *sources, 'nlcpm.c', '-l:startcpm.o', '-L./',
+               '-static-libgcc', '-l:libm.a', '-l:libstdc++.a', '-static', '-o', app + '.elf',
+               '-Wl,--section-start=.init=' + ('0x4000' if app == 'm68' else '0xa000'),
+               '-Wl,--gc-sections']
+    if int(version.split('.')[0]) < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
+        command += [str(ROOT.parent / 'c_tests/m68_ieee_compat.c'),
+                    '-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
+    return command
+
+
+def build_guests(apps, output, opt, toolchain, jobs):
+    output = Path(output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+
+    def build(app):
+        work = output / app
+        work.mkdir()
+        for name in ('nlcpm.c', 'startcpm.s', 'dirent.h'):
+            shutil.copy2(ROOT / name, work / name)
+        for name in ('sys', 'bits'):
+            shutil.copytree(ROOT / name, work / name)
+        if app != 'm68':
+            shutil.copy2(ROOT.parent / 'c_tests' / (app + '.c'), work / (app + '.c'))
+        if app == 'ff':
+            shutil.copy2(ROOT.parent / 'c_tests/fnmatch.c', work / 'fnmatch.c')
+        converter = ROOT / ('elfto68k.exe' if toolchain['host'] == 'windows' else 'elfto68k')
+        commands = [[str(toolchain['assembler']), '-mcpu=68000', 'startcpm.s', '-o', 'startcpm.o'],
+                    compile_command(app, opt, toolchain), [str(converter), app + '.elf']]
+        env = dict(os.environ, PATH=str(toolchain['gcc'].parent) + os.pathsep + os.environ.get('PATH', ''))
+        with (work / 'build.log').open('w') as log:
+            for command in commands:
+                result = subprocess.run(command, cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT)
+                if result.returncode:
+                    raise RuntimeError('%s build failed (%d):\n%s' %
+                                       (app, result.returncode, flush_log(log, work)))
+        if not (work / (app.upper() + '.68K')).is_file():
+            raise RuntimeError('%s build did not produce its .68K executable' % app)
+        (work / (app + '.elf')).unlink()
+        return app
+
+    priority = {'m68': 0, 'mm_old': 1, 'na': 2, 'ba': 3}
+    apps = sorted(apps, key=lambda app: priority.get(app, 4))
+    print('Building %d elfto68k guests with %d workers' % (len(apps), jobs), flush=True)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = [pool.submit(build, app) for app in apps]
+        try:
+            for future in concurrent.futures.as_completed(futures):
+                print('Built ' + future.result(), flush=True)
+        except Exception as error:
+            for future in futures:
+                future.cancel()
+            raise RuntimeError(str(error)) from error
+
+
+def flush_log(log, work):
+    log.flush()
+    return (work / 'build.log').read_text(errors='replace')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output-dir', type=Path, required=True)
+    parser.add_argument('--opt', default='1', choices=['0', '1', '2', '3', 'fast'])
+    parser.add_argument('--gcc-version')
+    parser.add_argument('-j', '--jobs', type=int,
+                        default=os.environ.get('BUILD_JOBS', min(4, os.cpu_count() or 1)))
+    parser.add_argument('apps', nargs='+')
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error('jobs must be positive')
+    if len(set(args.apps)) != len(args.apps):
+        parser.error('apps must be unique')
+    if any(Path(app).name != app or app in ('.', '..') for app in args.apps):
+        parser.error('apps must be source basenames')
+    try:
+        toolchain = select_toolchain(args.gcc_version)
+        build_guests(args.apps, args.output_dir, args.opt, toolchain, args.jobs)
+    except FileNotFoundError as error:
+        print(str(error), file=sys.stderr)
+        return 77
+    except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

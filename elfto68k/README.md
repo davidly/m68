@@ -13,13 +13,34 @@ They require a native-host `m68k-elf` GCC toolchain with newlib and libstdc++.
 - `./runall.sh [normal|nested|nested68k|armos|sparcos|rvos] [optimization] [gcc-version]`
   builds and runs the suite using the existing parent emulator by default.
 
-The individual build scripts default to GCC 13.2.0; the suite retains its
-existing GCC 8.2.0 default. On Linux the default installation is
-`../gcc-VERSION-linux`, relative to this directory. On macOS discovery checks
-`../gcc-VERSION-macos`, `../gcc-VERSION-mac`, `~/outrun/VERSION`, `~/outrun/gcc-VERSION`
-(the legacy parent GCC build script's installation directory),
-`../gcc-VERSION-linux`, then
-`m68k-elf-gcc` on `PATH`.
+On Windows, Linux, and macOS, the suite compiles guests in parallel with up to
+four workers by default. Both `runall.bat` and `runall.sh` launch the same
+Python runner. Its build workers invoke GCC, the assembler, and the converter
+directly; Windows does not need Bash. Each build has a private directory,
+including its startup object, sources, and executable. Guests then run
+serially in the historical order, preserving file-I/O behavior and baseline
+transcript order. Temporary build directories are removed when the suite exits.
+
+Set `BUILD_JOBS` to change the compile concurrency, including through the
+parent regression runner:
+
+```sh
+BUILD_JOBS=8 ./runall.sh
+BUILD_JOBS=4 ../runall.sh --suite elfto68k
+BUILD_JOBS=1 ./runall.sh  # sequential builds for comparison/troubleshooting
+```
+
+On Windows, use `set BUILD_JOBS=8` followed by `runall.bat`, or pass `-j 8`
+directly to either launcher. Python 3 is required; `PYTHON` overrides its
+executable. The converter still builds with MSVC `cl` through `m.bat`, so use
+a Visual Studio developer command prompt. Guest compilers are native Windows
+tools in `../gcc-16.2.0` or `../gcc-8.2.0`, or the `GCCPATH` override.
+
+The build scripts prefer installed GCC 16.2.0, with GCC 8.2.0 as a fallback.
+`M68_GCC_VERSION` selects an explicit version when no version argument is
+supplied. Discovery checks `../gcc-VERSION-linux` on Linux and
+`../gcc-VERSION-macos` / `../gcc-VERSION-mac` on macOS, then
+`~/outrun/VERSION` and `~/outrun/gcc-VERSION`.
 
 Set `GCCPATH` to override discovery with the toolchain installation prefix:
 
@@ -33,6 +54,11 @@ your host. GCC supplies its actual internal include directory, so a compiler
 found on `PATH` does not depend on the default version argument matching it.
 Build scripts stop on errors and resolve their working directory themselves;
 the current directory does not need to be on `PATH`.
+
+Run `python3 -m unittest discover -s ../tests -p test_elfto68k_builds.py -v`
+to check build isolation, actual worker overlap, failure propagation, native
+Windows tool selection, and the GCC 8.2 `ttypes` optimization workaround
+without needing a cross-compiler.
 
 ## Building the toolchain on macOS
 
