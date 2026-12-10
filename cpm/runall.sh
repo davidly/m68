@@ -35,4 +35,6 @@ done
 echo running tgets with redirected stdin
 $_m68runcmd TGETS.68K <TGETS.TXT
 
+export _m68runcmd
+"${PYTHON:-python3}" test_ddt.py
 

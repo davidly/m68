@@ -7370,6 +7370,11 @@ read: 'C' == 67 == 43
 read: 'r' == 114 == 72
 read: 'y' == 121 == 79
 tgets completed with great success
+DDT: load and disassembly passed
+DDT: two breakpoints and instruction restoration passed
+DDT: stepping, subroutine return, and register preservation passed
+DDT: memory display and modification passed
+DDT: illegal-instruction and trace traps passed
 compiler test mtpascal
 building e
 --------------------------------------------------

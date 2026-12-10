@@ -49,3 +49,7 @@ echo running tgets with redirected stdin
 %_M68runcmd% tgets.68k <tgets.txt
 
 
+rem Validate an actual DDT debugging session using the selected emulator.
+if not defined PYTHON set "PYTHON=python"
+"%PYTHON%" test_ddt.py
+exit /b %errorlevel%

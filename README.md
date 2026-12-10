@@ -25,6 +25,14 @@ m68 can also load and run CP/M 68K .68k binary files. The cpm folder has the Dig
 Those tools all run in m68 along with the binaries they produce. Same for the Pascal and BASIC compilers in the mtpascal and CB68 folders. The DDT debugger works in the emulator including
 instruction tracing and breakpoints.
 
+`python3 cpm/test_ddt.py` runs an automated session with the shipped `DDT.68K`:
+it loads a generated program, hits two breakpoints, checks instruction restoration,
+single-steps and traces a subroutine, edits a register and memory, and checks the
+illegal-instruction diagnostic. It verifies register/stack restoration and actual
+illegal-instruction and trace exceptions in m68's log. The CP/M `runall.sh` and
+`runall.bat` include this check. Use `--output-dir ddt-session` to retain the input,
+transcript, generated program, and trace; no historical compiler is required.
+
 Trap 0 is used for linux-style syscalls, trap 2 and trap 3 are used for CP/M 68K, and Trap 15 is used to mimic the Peter J. Fondse 68k emulator
 
 I've built and tested m68 on Amd64 on Windows and Ubuntu as well as Arm64 on Raspberry PI OS, Ubuntu, and macOS. Tested on a Arm32 Raspberry PI 4. It also builds with GCC targeting 68000 (mm68.bat/mm68.sh in c_tests) and that runs in any other build of m68 recursively. I've also tested on RISC-V 64 using hardware running Debian and in the RVOS emulator.
