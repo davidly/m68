@@ -1,8 +1,10 @@
 #include <stdio.h>
-#include <string.h>
+#include <cstring>
 #include <stdlib.h>
-#include <locale.h>
+#include <string.h>
 #include <wchar.h>
+#include <cwchar>
+#include <locale.h>
 
 char ac[ 4096 ];
 char other[ 4096 ];
@@ -14,7 +16,7 @@ wchar_t wc_zeroes[ 4096 ] = {0};
 
 #define _countof( X ) ( sizeof( X ) / sizeof( X[0] ) )
 
-#if 0 // these are much slower (on newer platforms) but are interesting emulator test cases
+#if 0 // these are much slower but are interesting emulator test cases
 
 #define memcmp fake_memcmp
 #define memcpy fake_memcpy

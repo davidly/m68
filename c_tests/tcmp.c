@@ -1,14 +1,43 @@
+#define _USE_MATH_DEFINES
 #include <stdio.h>
 #include <stdint.h>
-#include <math.h>
 #include <cmath>
 #include <float.h>
 
-//#pragma GCC optimize("O0")
-
-// the actual precision of LDBL with this version of the 68000 tools is much less than LDBL_EPSILON
+#ifdef __mc68000__
+// newlib for the 68000 has no long double math functions, and libgcc's 68000
+// long double arithmetic only has double precision.
+#define fabsl __builtin_fabsl
 #undef LDBL_EPSILON
 #define LDBL_EPSILON DBL_EPSILON
+#endif
+
+#ifdef WATCOM
+#include <math>
+#define fabsf fabs
+#define fabsl fabs
+#endif
+
+#if defined(__SIZEOF_INT128__)
+typedef __int128 int128_t;
+typedef unsigned __int128 uint128_t;
+
+union int128_t_union
+{
+    int128_t v;
+    uint64_t parts[ 2 ];
+    void init( uint64_t hi, uint64_t lo ) { parts[ 0 ] = lo; parts[ 1 ] = hi; }
+};
+
+union uint128_t_union
+{
+    uint128_t v;
+    uint64_t parts[ 2 ];
+    void init( uint64_t hi, uint64_t lo ) { parts[ 0 ] = lo; parts[ 1 ] = hi; }
+};
+#endif
+
+//#pragma GCC optimize("O0")
 
 template <class T> void cmp( T a, T b )
 {
@@ -29,19 +58,19 @@ void cmp_double( double a, double b )
     bool eq = ( abs_diff < DBL_EPSILON );
     bool le = ( diff <= 0.0 || abs_diff < DBL_EPSILON );
     bool ge = ( diff >= 0.0 || abs_diff < DBL_EPSILON );
-    printf( "  lt %d le %d eq %d ge %d gt %d\n", lt, le, eq, ge, gt );
+    printf( "  dbl lt %d le %d eq %d ge %d gt %d\n", lt, le, eq, ge, gt );
 } //cmp_double
 
 void cmp_long_double( long double a, long double b )
 {
     long double diff = a - b;
-    long double abs_diff = __builtin_fabsl( diff );
+    long double abs_diff = fabsl( diff );
     bool gt = ( diff > 0.0 && abs_diff > LDBL_EPSILON );
     bool lt = ( diff < 0.0 && abs_diff > LDBL_EPSILON );
-    bool eq = ( abs_diff < LDBL_EPSILON );
+    bool eq = ( abs_diff < DBL_EPSILON );
     bool le = ( diff <= 0.0 || abs_diff < LDBL_EPSILON );
     bool ge = ( diff >= 0.0 || abs_diff < LDBL_EPSILON );
-    printf( "  lt %d le %d eq %d ge %d gt %d\n", lt, le, eq, ge, gt );
+    printf( "  ldb lt %d le %d eq %d ge %d gt %d\n", lt, le, eq, ge, gt );
 } //cmp_long_double
 
 void cmp_float( float a, float b )
@@ -53,7 +82,7 @@ void cmp_float( float a, float b )
     bool eq = ( abs_diff < FLT_EPSILON );
     bool le = ( diff <= 0.0 || abs_diff < FLT_EPSILON );
     bool ge = ( diff >= 0.0 || abs_diff < FLT_EPSILON );
-    printf( "  lt %d le %d eq %d ge %d gt %d\n", lt, le, eq, ge, gt );
+    printf( "  flt lt %d le %d eq %d ge %d gt %d\n", lt, le, eq, ge, gt );
 } //cmp_float
 
 int main( int argc, char * argv[] )
@@ -210,9 +239,150 @@ int main( int argc, char * argv[] )
     cmp( (int64_t) 0, (int64_t) 0x8000000000000000 );
     cmp( (int64_t) 0x7fffffffffffffff, (int64_t) 0x8000000000000000 );
 
-    // printf( " ldbl_epsilon: %.20lf\n", (double) LDBL_EPSILON );
-    // printf( " dbl_epsilon:  %.20lf\n", (double) DBL_EPSILON );
-    // printf( " flt_epsilon:  %.20lf\n", (double) FLT_EPSILON );
+#if defined(__SIZEOF_INT128__)
+    printf( "uint128_t:\n" );
+    uint128_t_union ui128a, ui128b;
+
+    ui128a.init( 0, 1 );
+    ui128b.init( 0, 3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0, 1 );
+    ui128b.init( ~0ull, -3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( ~0ull, -1 );
+    ui128b.init( 0, 3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( ~0ull, -1 );
+    ui128b.init( ~0ull, -3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( ~0ull, -1 );
+    ui128b.init( ~0ull, -1 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0, 1 );
+    ui128b.init( ~0ull, -1 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0, 247 );
+    ui128b.init( 0, 3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0, 247 );
+    ui128b.init( ~0ull, -3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( ~0ull, -247 );
+    ui128b.init( 0, 3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( ~0ull, -247 );
+    ui128b.init( ~0ull, -3 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0xffff111111111111, 0x1111111111111111 );
+    ui128b.init( 0xffff222222222222, 0x2222222222222222 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0xffff333333333333, 0x3333333333333333 );
+    ui128b.init( 0xffff222222222222, 0x2222222222222222 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0xefff111111111111, 0x1111111111111111 );
+    ui128b.init( 0xefff222222222222, 0x2222222222222222 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0xefff333333333333, 0x3333333333333333 );
+    ui128b.init( 0xefff222222222222, 0x2222222222222222 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0x8000000000000000, 0x0000000000000001 );
+    ui128b.init( 0x7fffffffffffffff, 0xfffffffffffffff8 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0, 0 );
+    ui128b.init( 0x8000000000000000, 0 );
+    cmp( ui128a.v, ui128b.v );
+
+    ui128a.init( 0x7fffffffffffffff, 0xffffffffffffffff );
+    ui128b.init( 0x8000000000000000, 0 );
+    cmp( ui128a.v, ui128b.v );
+
+    printf( "int128_t:\n" );
+
+    int128_t_union i128a, i128b;
+
+    i128a.init( 0, 1 );
+    i128b.init( 0, 3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0, 1 );
+    i128b.init( ~0ull, -3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( ~0ull, -1 );
+    i128b.init( 0, 3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( ~0ull, -1 );
+    i128b.init( ~0ull, -3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( ~0ull, -1 );
+    i128b.init( ~0ull, -1 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0, 1 );
+    i128b.init( ~0ull, -1 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0, 247 );
+    i128b.init( 0, 3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0, 247 );
+    i128b.init( ~0ull, -3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( ~0ull, -247 );
+    i128b.init( 0, 3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( ~0ull, -247 );
+    i128b.init( ~0ull, -3 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0xffff111111111111, 0x1111111111111111 );
+    i128b.init( 0xffff222222222222, 0x2222222222222222 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0xffff333333333333, 0x3333333333333333 );
+    i128b.init( 0xffff222222222222, 0x2222222222222222 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0xefff111111111111, 0x1111111111111111 );
+    i128b.init( 0xefff222222222222, 0x2222222222222222 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0xefff333333333333, 0x3333333333333333 );
+    i128b.init( 0xefff222222222222, 0x2222222222222222 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0x8000000000000000, 0x0000000000000001 );
+    i128b.init( 0x7fffffffffffffff, 0xfffffffffffffff8 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0, 0 );
+    i128b.init( 0x8000000000000000, 0 );
+    cmp( i128a.v, i128b.v );
+
+    i128a.init( 0x7fffffffffffffff, 0xffffffffffffffff );
+    i128b.init( 0x8000000000000000, 0 );
+    cmp( i128a.v, i128b.v );
+#endif
 
     printf( "floating point:\n" );
     float f = -0.5f;

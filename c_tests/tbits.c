@@ -1,6 +1,5 @@
 #include <stdio.h>
 #include <stdint.h>
-#include <inttypes.h>
 
 template <class T> void test_bits( T a, T b )
 {
@@ -10,12 +9,8 @@ template <class T> void test_bits( T a, T b )
     T r_nota = ( ~a );
     T r_notb = ( ~b );
 
-//    if ( sizeof( a ) == 8 )
-        printf( "  and %llx, or %llx, xor %llx, nota %llx, notb %llx\n",
-                (uint64_t) r_and, (uint64_t) r_or, (uint64_t) r_xor, (uint64_t) r_nota, (uint64_t) r_notb );
-//    else
-//        printf( "  and %x, or %x, xor %x, nota %x, notb %x\n",
-//                r_and, r_or, r_xor, r_nota, r_notb );
+    printf( "  and %llx, or %llx, xor %llx, nota %llx, notb %llx\n",
+            (uint64_t) r_and, (uint64_t) r_or, (uint64_t) r_xor, (uint64_t) r_nota, (uint64_t) r_notb );
 } //test_bits
 
 int main( int argc, char * argv[] )

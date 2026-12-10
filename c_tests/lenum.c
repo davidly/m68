@@ -2,10 +2,14 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifndef WATCOM
 #include <sys/param.h>
-#include <ctype.h>
+#endif
 #include <cerrno>
 #include <cstring>
+#include <cstddef>
+#include <string.h>
+#include <ctype.h>
 
 int case_insensitive_compare( const char *str1, const char *str2 )
 {
@@ -23,9 +27,6 @@ int case_insensitive_compare( const char *str1, const char *str2 )
 
 int main( int argc, char * argv[] )
 {
-    char acApp[ 60 ];
-    strcpy( acApp, argv[ 0 ] );
-
     DIR * dir = opendir( "." );
     if ( 0 == dir )
     {
@@ -34,25 +35,25 @@ int main( int argc, char * argv[] )
     }
 
     int count = 0;
-    bool expected_found = false;
+    bool expected_found = false; // ".." or, on file systems like CP/M without folders, this app
 
     do
     {
         struct dirent * entry = readdir( dir );
         if ( !entry )
             break;
-
-        if ( ( !case_insensitive_compare( acApp, entry->d_name ) ) || ( !strcmp( "..", entry->d_name ) ) )
+        if ( !strcmp( "..", entry->d_name ) || !case_insensitive_compare( argv[ 0 ], entry->d_name ) )
             expected_found = true;
 
         if ( argc > 1 )
             printf( "entry: '%s'\n", entry->d_name );
+
         count++;
     } while( true );
 
     if ( !expected_found )
     {
-        printf( "error: no expected file found in enumeration out of %d files returned\n", count );
+        printf( "error: neither .. nor this app found in enumeration out of %d files returned\n", count );
         return 1;
     }
 

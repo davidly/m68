@@ -1113,89 +1113,377 @@ static bool get_d_sign( double d )
     return ( 0ull != ( ( * (uint64_t *) &d ) & 0x8000000000000000 ) );
 } //get_d_sign
 
-static bool round_up( double fraction, int precision )
+// Floating point formatting for %f %F %e %E %g %G %a %A. Conversions are exact: a double's
+// binary value (mantissa * 2^exponent) is expanded into all of its decimal digits with a
+// small bignum, then rounded at the requested precision with round-half-to-even, which is
+// what glibc does in the default rounding mode. 16-bit limbs keep the multiplies within the
+// 68000's native 16x16->32 MULU. Precision is limited to FMT_MAX_PREC digits.
+
+#define FMT_MAX_PREC 600
+#define FMT_BIG_LIMBS 176         // 2816 bits >= 53-bit mantissa * 5^1074 (2494 bits)
+#define FMT_DIGITS ( 848 + FMT_MAX_PREC + 8 ) // exact digits (<= 848) + leading zeros for %f
+
+static uint16_t g_fmt_big[ FMT_BIG_LIMBS ]; // little-endian limbs
+static int g_fmt_big_len = 0;
+static char g_fmt_digits[ FMT_DIGITS ];
+static char g_fmt_body[ 320 + FMT_MAX_PREC + 16 ]; // 309 integer digits, '.', fraction, exponent
+
+static void fmt_big_mul( uint32_t m ) // m <= 65535
 {
-    // true if only nines exist through precision and next digit after precision is >= 5.
-    // Required because round() only works if the rounded value can be represented in a double.
-    // Numbers like 27.1084 can't -- they are represented as 27.108399999999999
-
-    while( precision > 0 )
+    uint32_t carry = 0;
+    for ( int i = 0; i < g_fmt_big_len; i++ )
     {
-        fraction *= 10.0;
-        uint32_t wholePart = (uint32_t) fraction;
-        fraction -= wholePart;
+        uint32_t t = (uint32_t) g_fmt_big[ i ] * m + carry;
+        g_fmt_big[ i ] = (uint16_t) t;
+        carry = t >> 16;
+    }
 
-        if ( precision > 1 )
+    if ( 0 != carry )
+        g_fmt_big[ g_fmt_big_len++ ] = (uint16_t) carry;
+} //fmt_big_mul
+
+static int fmt_big_to_digits( char * out ) // consumes the bignum. most significant digit first
+{
+    static char reversed[ FMT_BIG_LIMBS * 5 + 4 ];
+    int n = 0;
+
+    while ( g_fmt_big_len > 0 )
+    {
+        uint32_t rem = 0;
+        for ( int i = g_fmt_big_len - 1; i >= 0; i-- )
         {
-            if ( 9 != wholePart )
-                return false;
+            uint32_t cur = ( rem << 16 ) | g_fmt_big[ i ];
+            g_fmt_big[ i ] = (uint16_t) ( cur / 10000 );
+            rem = cur % 10000;
         }
-        else if ( wholePart <= 4 )
-            return false;
 
-        precision--;
-    }
+        while ( g_fmt_big_len > 0 && 0 == g_fmt_big[ g_fmt_big_len - 1 ] )
+            g_fmt_big_len--;
 
-    return true;
-} //round_up
-
-static void print_double( double d, int precision, void (*putc)(char) )
-{
-    if ( get_d_sign( d ) )
-    {
-        (*putc)( '-' );
-        d = set_d_sign( d, false );
-    }
-    
-    if ( isnan( d ) )
-    {
-        (*putc)( 'n' );
-        (*putc)( 'a' );
-        (*putc)( 'n' );
-        return;
-    }
-    
-    if ( isinf( d ) )
-    {
-        (*putc)( 'i' );
-        (*putc)( 'n' );
-        (*putc)( 'f' );
-        return;
-    }
-
-    double multiplier = pow( 10.0, precision );
-    d = round( d * multiplier ) / multiplier;
-
-    uint64_t wholePart = (uint64_t) d; // large double values will be above 18,446,744,073,709,551,615
-    print_ui64( wholePart, 10, putc );
-
-    if ( precision > 0 )
-    {
-        (*putc)( '.' );
-        double fraction = d - wholePart;
-
-        while ( precision > 0 )
+        for ( int j = 0; j < 4; j++ )
         {
-            fraction *= 10.0;
-            wholePart = (int64_t) fraction;
-            fraction -= wholePart;
+            reversed[ n++ ] = (char) ( '0' + ( rem % 10 ) );
+            rem /= 10;
+        }
+    }
 
-            if ( round_up( fraction, precision ) )
+    while ( n > 1 && '0' == reversed[ n - 1 ] )
+        n--;
+
+    for ( int i = 0; i < n; i++ )
+        out[ i ] = reversed[ n - 1 - i ];
+    return n;
+} //fmt_big_to_digits
+
+// Writes every decimal digit of finite d > 0 to out and returns the count.
+// The value is 0.DIGITS * 10^(*dp).
+
+static int fmt_exact_digits( double d, char * out, int * dp )
+{
+    uint64_t bits;
+    memcpy( &bits, &d, sizeof( bits ) );
+    int biased = (int) ( ( bits >> 52 ) & 0x7ff );
+    uint64_t mantissa = bits & 0xfffffffffffffull;
+    int exponent;
+
+    if ( 0 != biased )
+    {
+        mantissa |= 0x10000000000000ull;
+        exponent = biased - 1075;
+    }
+    else
+        exponent = -1074; // subnormal
+
+    while ( 0 == ( mantissa & 1 ) )
+    {
+        mantissa >>= 1;
+        exponent++;
+    }
+
+    g_fmt_big_len = 0;
+    while ( 0 != mantissa )
+    {
+        g_fmt_big[ g_fmt_big_len++ ] = (uint16_t) mantissa;
+        mantissa >>= 16;
+    }
+
+    int fraction_digits = 0;
+    if ( exponent > 0 ) // an integer: mantissa * 2^exponent
+    {
+        for ( ; exponent >= 15; exponent -= 15 )
+            fmt_big_mul( 1u << 15 );
+        if ( exponent > 0 )
+            fmt_big_mul( 1u << exponent );
+    }
+    else if ( exponent < 0 ) // mantissa / 2^k == mantissa * 5^k / 10^k
+    {
+        static const uint16_t powers_of_5[] = { 1, 5, 25, 125, 625, 3125 };
+        fraction_digits = -exponent;
+        int k = fraction_digits;
+        for ( ; k >= 6; k -= 6 )
+            fmt_big_mul( 15625 );
+        if ( k > 0 )
+            fmt_big_mul( powers_of_5[ k ] );
+    }
+
+    int len = fmt_big_to_digits( out );
+    *dp = len - fraction_digits;
+    return len;
+} //fmt_exact_digits
+
+// Keeps the first n (>= 1) of len digits, rounding half to even, and pads with zeros when
+// n > len. Returns the new length. A carry out of the first digit (999 -> 1000) adds a digit
+// and increments *dp.
+
+static int fmt_round( char * s, int len, int n, int * dp )
+{
+    if ( n >= len )
+    {
+        for ( int i = len; i < n; i++ )
+            s[ i ] = '0';
+        return n;
+    }
+
+    bool up = ( s[ n ] > '5' );
+    if ( '5' == s[ n ] )
+    {
+        for ( int i = n + 1; !up && i < len; i++ )
+            up = ( '0' != s[ i ] );
+        if ( !up ) // exactly halfway
+            up = ( 0 != ( ( s[ n - 1 ] - '0' ) & 1 ) );
+    }
+
+    if ( up )
+    {
+        int i = n - 1;
+        while ( i >= 0 && '9' == s[ i ] )
+            s[ i-- ] = '0';
+
+        if ( i >= 0 )
+            s[ i ]++;
+        else
+        {
+            memmove( s + 1, s, n );
+            s[ 0 ] = '1';
+            n++;
+            (*dp)++;
+        }
+    }
+
+    return n;
+} //fmt_round
+
+static char fmt_digit( const char * s, int len, int i )
+{
+    return ( i >= 0 && i < len ) ? s[ i ] : '0';
+} //fmt_digit
+
+// %a and %A like glibc: 0x1.<hex>p<exponent> for normal numbers, 0x0.<hex>p-1022 for
+// subnormals. Without a precision, trailing zero hex digits are removed. With one, the
+// mantissa is rounded half to even, which can carry into the leading digit (0x2p+0).
+
+static int fmt_hex_double( uint64_t bits, bool upper, int prec, bool altfmt, char * body )
+{
+    const char * hex = upper ? "0123456789ABCDEF" : "0123456789abcdef";
+    int biased = (int) ( ( bits >> 52 ) & 0x7ff );
+    uint64_t fraction = bits & 0xfffffffffffffull; // 13 hex digits
+    int lead = ( 0 != biased ) ? 1 : 0;
+    int exponent = ( 0 != biased ) ? biased - 1023 : ( ( 0 == fraction ) ? 0 : -1022 );
+    int digits = 13;
+
+    if ( prec < 0 )
+    {
+        while ( digits > 0 && 0 == ( ( fraction >> ( 4 * ( 13 - digits ) ) ) & 0xf ) )
+            digits--;
+    }
+    else if ( prec < 13 )
+    {
+        int drop = 4 * ( 13 - prec );
+        uint64_t kept = fraction >> drop;
+        uint64_t rest = fraction & ( ( 1ull << drop ) - 1 );
+        uint64_t half = 1ull << ( drop - 1 );
+        uint64_t last = ( prec > 0 ) ? kept : (uint64_t) lead; // the last digit kept decides ties
+        if ( rest > half || ( rest == half && ( last & 1 ) ) )
+        {
+            kept++;
+            if ( kept >> ( 4 * prec ) ) // carry into the leading digit
             {
-                wholePart++;
-                precision = 0;
+                kept &= ( 1ull << ( 4 * prec ) ) - 1;
+                lead++;
+            }
+        }
+        fraction = kept << drop;
+        digits = prec;
+    }
+    else
+        digits = prec;
+
+    int b = 0;
+    body[ b++ ] = '0';
+    body[ b++ ] = upper ? 'X' : 'x';
+    body[ b++ ] = hex[ lead ];
+    if ( digits > 0 || altfmt )
+        body[ b++ ] = '.';
+    for ( int i = 0; i < digits; i++ )
+        body[ b++ ] = ( i < 13 ) ? hex[ ( fraction >> ( 4 * ( 12 - i ) ) ) & 0xf ] : '0';
+    body[ b++ ] = upper ? 'P' : 'p';
+    body[ b++ ] = ( exponent < 0 ) ? '-' : '+';
+    if ( exponent < 0 )
+        exponent = -exponent;
+    char reversed[ 6 ];
+    int n = 0;
+    do
+    {
+        reversed[ n++ ] = (char) ( '0' + exponent % 10 );
+        exponent /= 10;
+    } while ( 0 != exponent );
+    while ( n > 0 )
+        body[ b++ ] = reversed[ --n ];
+    return b;
+} //fmt_hex_double
+
+static void fmt_double( double d, char conv, int prec, bool altfmt, int plus_sign, int width,
+                        bool ladjust, char padc, void (*putc)(char) )
+{
+    char * body = g_fmt_body;
+    int b = 0;
+    uint64_t bits;
+    memcpy( &bits, &d, sizeof( bits ) );
+    bool negative = ( 0 != ( bits >> 63 ) );
+    bool upper = ( 'E' == conv || 'F' == conv || 'G' == conv || 'A' == conv );
+    char kind = upper ? (char) ( conv + ( 'a' - 'A' ) ) : conv;
+
+    if ( 0x7ff == ( ( bits >> 52 ) & 0x7ff ) ) // infinity and nan
+    {
+        const char * text = ( 0 != ( bits & 0xfffffffffffffull ) ) ? ( upper ? "NAN" : "nan" ) : ( upper ? "INF" : "inf" );
+        while ( *text )
+            body[ b++ ] = *text++;
+        padc = ' ';
+    }
+    else if ( 'a' == kind )
+        b = fmt_hex_double( bits, upper, ( prec > FMT_MAX_PREC ) ? FMT_MAX_PREC : prec, altfmt, body );
+    else
+    {
+        if ( prec < 0 )
+            prec = 6;
+        if ( prec > FMT_MAX_PREC )
+            prec = FMT_MAX_PREC;
+
+        char * s = g_fmt_digits;
+        int dp, len;
+        if ( 0 == ( bits << 1 ) ) // +0 or -0
+        {
+            s[ 0 ] = '0';
+            len = 1;
+            dp = 1;
+        }
+        else
+            len = fmt_exact_digits( d, s, &dp );
+
+        bool exp_style = ( 'e' == kind );
+        int nfrac = prec;
+
+        if ( 'g' == kind )
+        {
+            int significant = ( 0 == prec ) ? 1 : prec;
+            len = fmt_round( s, len, significant, &dp );
+            int x = dp - 1; // the exponent %e would use
+            if ( x < -4 || x >= significant )
+            {
+                exp_style = true;
+                nfrac = significant - 1;
+                if ( !altfmt )
+                    while ( nfrac > 0 && '0' == fmt_digit( s, len, nfrac ) )
+                        nfrac--;
+            }
+            else
+            {
+                nfrac = significant - 1 - x;
+                if ( !altfmt )
+                    while ( nfrac > 0 && '0' == fmt_digit( s, len, dp + nfrac - 1 ) )
+                        nfrac--;
+            }
+        }
+        else if ( exp_style )
+            len = fmt_round( s, len, prec + 1, &dp );
+        else // 'f'
+        {
+            if ( dp < -( prec + 1 ) ) // too small to round up to the last printed digit
+            {
+                s[ 0 ] = '0';
+                len = 1;
+                dp = 1;
+            }
+            else if ( dp < 1 ) // add leading zeros so rounding can carry into the units digit
+            {
+                int zeros = 1 - dp;
+                memmove( s + zeros, s, len );
+                memset( s, '0', zeros );
+                len += zeros;
+                dp = 1;
             }
 
-            (*putc)( '0' + wholePart );
-            precision--;
+            len = fmt_round( s, len, dp + prec, &dp );
+        }
+
+        if ( exp_style )
+        {
+            int x = dp - 1;
+            body[ b++ ] = s[ 0 ];
+            if ( nfrac > 0 || altfmt )
+                body[ b++ ] = '.';
+            for ( int i = 1; i <= nfrac; i++ )
+                body[ b++ ] = fmt_digit( s, len, i );
+            body[ b++ ] = upper ? 'E' : 'e';
+            body[ b++ ] = ( x < 0 ) ? '-' : '+';
+            if ( x < 0 )
+                x = -x;
+            if ( x >= 100 )
+                body[ b++ ] = (char) ( '0' + x / 100 );
+            body[ b++ ] = (char) ( '0' + ( x / 10 ) % 10 );
+            body[ b++ ] = (char) ( '0' + x % 10 );
+        }
+        else
+        {
+            if ( dp <= 0 )
+                body[ b++ ] = '0';
+            else
+                for ( int i = 0; i < dp; i++ )
+                    body[ b++ ] = fmt_digit( s, len, i );
+            if ( nfrac > 0 || altfmt )
+                body[ b++ ] = '.';
+            for ( int i = 0; i < nfrac; i++ )
+                body[ b++ ] = fmt_digit( s, len, dp + i );
         }
     }
-} //print_double
+
+    char sign = negative ? '-' : (char) plus_sign;
+    int prefix = ( 'a' == kind && '0' == padc ) ? 2 : 0; // zero padding goes after 0x
+    int pad = width - b - ( sign ? 1 : 0 );
+    if ( ladjust )
+        padc = ' ';
+
+    if ( !ladjust && ' ' == padc )
+        for ( ; pad > 0; pad-- )
+            (*putc)( ' ' );
+    if ( sign )
+        (*putc)( sign );
+    for ( int i = 0; i < prefix; i++ )
+        (*putc)( body[ i ] );
+    if ( !ladjust && '0' == padc )
+        for ( ; pad > 0; pad-- )
+            (*putc)( '0' );
+    for ( int i = prefix; i < b; i++ )
+        (*putc)( body[ i ] );
+    if ( ladjust )
+        for ( ; pad > 0; pad-- )
+            (*putc)( ' ' );
+} //fmt_double
 
 static void printfloat( float f, int precision, void (*putc)(char) )
 {
-    return print_double( f, precision, putc );
-} //print_float
+    fmt_double( f, 'f', precision, false, 0, 0, false, ' ', putc );
+} //printfloat
 
 const static bool _doprnt_truncates = false;
 
@@ -1219,6 +1507,8 @@ static void _doprnt(
         char     c;
         int      capitals;
         int      num_width;
+        bool     long_double;
+        int      short_width;
 
         while ((c = *fmt) != '\0') {
             if (c != '%') {
@@ -1295,7 +1585,29 @@ static void _doprnt(
                     prec = 0;
             }
 
-            if (c == 'l')
+            long_double = false;
+            short_width = 0;
+            if (c == 'L')       /* long double */
+            {
+                long_double = true;
+                c = *++fmt;
+            }
+            else if (c == 'h')  /* short or char: the argument is promoted to int */
+            {
+                short_width = 2;
+                c = *++fmt;
+                if (c == 'h')
+                {
+                    short_width = 1;
+                    c = *++fmt;
+                }
+            }
+            else if (c == 'j')  /* intmax_t */
+            {
+                num_width = 8;
+                c = *++fmt;
+            }
+            else if (c == 'l')
             {
                 c = *++fmt;     /* need it if sizeof(int) < sizeof(long) */
                 if ( c == 'l' )
@@ -1440,8 +1752,14 @@ static void _doprnt(
                     base = 10;
                     goto print_signed;
 
+                case 'e':
+                case 'E':
                 case 'f':
-                case 'g': // 'e' isn't supported yet, so just use %f
+                case 'F':
+                case 'g':
+                case 'G':
+                case 'a':
+                case 'A':
                     goto print_float;
 
                 case 'u':
@@ -1484,6 +1802,10 @@ static void _doprnt(
                         n = va_arg(*argp, int32_t );
                     else
                         n = va_arg(*argp, int64_t );
+                    if ( 2 == short_width )
+                        n = (int16_t) n;
+                    else if ( 1 == short_width )
+                        n = (int8_t) n;
                     if (n >= 0) {
                         u = n;
                         sign_char = plus_sign;
@@ -1499,6 +1821,10 @@ static void _doprnt(
                         u = va_arg(*argp, uint32_t );
                     else
                         u = va_arg(*argp, uint64_t );
+                    if ( 2 == short_width )
+                        u = (uint16_t) u;
+                    else if ( 1 == short_width )
+                        u = (uint8_t) u;
                     goto print_num;
 
                 print_num:
@@ -1556,12 +1882,11 @@ static void _doprnt(
                     }
                     break;
                 }
-                print_float: // only 4-byte floats are supported
+                print_float:
                 {
-                    // varargs promotes floats to doubles in va_arg
-
-                    double d = va_arg( *argp, double );
-                    print_double( d, ( -1 == prec ? 6 : prec ), putc );
+                    // varargs promotes floats to doubles. long double is formatted at double precision.
+                    double d = long_double ? (double) va_arg( *argp, long double ) : va_arg( *argp, double );
+                    fmt_double( d, c, prec, altfmt, plus_sign, length, ladjust, padc, putc );
                     break;
                 }
 
@@ -1669,7 +1994,7 @@ int __attribute__((weak)) vfprintf( FILE * fp, const char * fmt, va_list args )
 extern char * floattoa( char * buffer, float f, int precision )
 {
     copybyte_start( buffer, false, 0 );
-    printfloat( f, 6, copybyte );
+    printfloat( f, precision, copybyte );
     return buffer;
 } //floattoa
 

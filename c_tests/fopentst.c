@@ -4,12 +4,17 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <string.h>
+#include <ctime>
+#include <cstddef>
+#include <sys/stat.h>
+#include <stdint.h>
 
 #ifdef WATCOM
 #include <malloc.h>
 #include <process.h>
 #include <string.h>
 #include <io.h>
+#include <time.h>
 #endif
 
 #define SEEK_SET 0

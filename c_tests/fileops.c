@@ -53,9 +53,9 @@ void read_and_validate( long offset, int chunkLen, FILE * fp )
         else
         {
             if ( 0 != acbuf512[ 0 ] )
-                printf( "data at offset %d isn't a 0\n", offset );
+                printf( "data at offset %ld isn't a 0\n", offset );
             if ( 0 != acbuf512[ 511 ] )
-                printf( "data at offset %d isn't a 0\n", offset + 511 );
+                printf( "data at offset %ld isn't a 0\n", offset + 511 );
         }
     }
 } /*read_and_validate*/

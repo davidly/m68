@@ -20,7 +20,8 @@ C_APPS = '''hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao
             tcmp ttypes tarray trw trw2 an terrno mm_old ttime fileops tpi
             t_setjmp ba td tf tap tphi mm ts glob nantst pis tfo sleeptm ff
             nqueens nq1d tdir fopentst lenum tgets tex trename tmmap tenv
-            na termiosf wumpus taux'''.split()
+            na termiosf wumpus taux fact mandle printint simple
+            tpopcnt triangle tsimplef tunwind'''.split()
 
 ASM_APPS = 'tbcd tshift taddsubm tea ttt68 ttt68u tchk tsh ttas tdivl'.split()
 OPTS = ('0', '1', '2', '3', 'fast')

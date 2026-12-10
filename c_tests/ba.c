@@ -562,6 +562,16 @@ class CFile
         }
 };
 
+static void backslash_to_slash( char * p )
+{
+    while ( *p )
+    {
+        if ( '\\' == *p )
+            *p = '/';
+        p++;
+    }
+} //backslash_to_slash
+
 static void Usage()
 {
     printf( "command line: " );
@@ -12871,8 +12881,13 @@ label_no_if_optimization:
     }
 
     if ( !g_Quiet )
+    {
+        char asmfile[ 300 ] = {0};
+        strcpy( asmfile, outputfile );
+        backslash_to_slash( asmfile );
         printf( "created assembler file: %s, use registers: %s, expression optimization: %s\n",
-                outputfile, YesNo( useRegistersInASM ), YesNo( g_ExpressionOptimization ) );
+                asmfile, YesNo( useRegistersInASM ), YesNo( g_ExpressionOptimization ) );
+    }
 } //GenerateASM
 
 #endif //BA_ENABLE_COMPILER
@@ -12887,7 +12902,12 @@ void ParseInputFile( const char * inputfile )
     }
 
     if ( !g_Quiet )
-        printf( "parsing input file %s\n", inputfile );
+    {
+        char thefile[ 300 ] = {0};
+        strcpy( thefile, inputfile );
+        backslash_to_slash( thefile );
+        printf( "parsing input file %s\n", thefile );
+    }
 
     long filelen = portable_filelen( fileInput.get() );
     vector<char> input( filelen + 1 );

@@ -30,7 +30,6 @@ void cppreference() // from https://en.cppreference.com/w/c/io/fprintf
     printf("\tScientific:\t%E %e\n", 1.5, 1.5);
     printf("\tHexadecimal:\t%a %A\n", 1.5, 1.5);
     printf("\tSpecial values:\t0/0=%g 1/0=%g\n", 0.0 / 0.0, 1.0 / 0.0);
-
     printf("Fixed-width types:\n");
     printf("\tLargest 32-bit value is %" PRIu32 " or %#" PRIx32 "\n",
                                      UINT32_MAX,     UINT32_MAX );
@@ -60,9 +59,9 @@ int main( int argc, char * argv[] )
     printf( "  %1.1lf\n", d );
     printf( "  %.4lf\n", d );
     printf( "  %4.lf\n", d );
-    printf( "  %e\n", d );
-    printf( "  %a\n", d );
-    printf( "  %g\n", d );
+    printf( " %e\n", d );
+    printf( " %a\n", d );
+    printf( " %g\n", d );
 
     d = -6789.01234;
     printf( "double: %lf\n", d );
@@ -70,9 +69,9 @@ int main( int argc, char * argv[] )
     printf( "  %1.1lf\n", d );
     printf( "  %.4lf\n", d );
     printf( "  %4.lf\n", d );
-    printf( "  %e\n", d );
-    printf( "  %a\n", d );
-    printf( "  %g\n", d );
+    printf( " %e\n", d );
+    printf( " %a\n", d );
+    printf( " %g\n", d );
 
     cppreference();
 

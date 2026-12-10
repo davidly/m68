@@ -2,7 +2,9 @@
 #include <time.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <math.h>
 
+#ifndef WATCOM
 template <class T> T __max( T a, T b )
 {
     if ( a > b )
@@ -16,6 +18,7 @@ template <class T> T __min( T a, T b )
         return a;
     return b;
 }
+#endif
 
 int gcd( int m, int n )
 {
@@ -41,20 +44,28 @@ int randi()
 
 // https://en.wikipedia.org/wiki/Ap%C3%A9ry%27s_theorem
 
+#if defined(__SIZEOF_INT128__)
+typedef unsigned __int128 tap_type;
+#else
+typedef uint64_t tap_type;
+#endif
+
 void first_implementation()
 {
-    uint64_t total = 10000;
-    double sofar = 0;
-    volatile uint64_t prev = 1;
+    // use 128 bit ints for testing but also because the loop can go futher without integer overflow
 
-    for ( uint64_t i = 1; i <= total; i++ )
+    const tap_type total = 1000; //00;
+    double sofar = 0;
+    tap_type prev = 1;
+
+    for ( tap_type i = 1; i <= total; i++ )
     {
         sofar += (double) 1.0 / (double) ( i * i * i );
 
         if ( i == ( prev * 10 ) )
         {
             prev = i;
-            printf( "  at %12llu iterations: %.20lf\n", i, sofar );
+            printf( "  at %12llu iterations: %.20lf\n", (uint64_t) i, sofar );
         }
     }
 } //first_implementation

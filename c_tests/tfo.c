@@ -3,8 +3,9 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <cerrno>
 
-extern int errno;
+//extern int errno;
 
 long portable_filelen( FILE * fp )
 {

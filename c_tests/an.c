@@ -4,13 +4,15 @@
 #include <ctype.h>
 #include <limits.h>
 #include <assert.h>
-#include <sys/time.h>
 
 #include <cstring>
 #include <string>
 #include <memory>
 #include <vector>
+#ifndef __mc68000__ // the 68000 newlib build has no threads
 #include <mutex>
+#define AN_USE_MUTEX
+#endif
 #include <chrono>
 
 using namespace std;
@@ -62,10 +64,6 @@ using namespace std::chrono;
         return orig;
     }
 
-    #ifndef PATH_MAX
-        #define PATH_MAX 300
-    #endif
-
 #endif
 
 class CAnagramSet;
@@ -76,14 +74,11 @@ CAnagramSet * g_Results = NULL;
 int g_LongestWord = 0;
 CRealDictionary * g_SortedWords = NULL;
 bool g_IncrementalProgress = false;
-bool g_OneThread = false;
+#ifndef PATH_MAX
+    #define PATH_MAX 300
+#endif
 
-unsigned long getms( timeval * start, timeval * end )
-{
-    unsigned long long s = start->tv_sec * 1000000 + start->tv_usec;
-    unsigned long long e = end->tv_sec * 1000000 + end->tv_usec;
-    return (unsigned long) ( ( e - s ) / 1000 );
-}
+bool g_OneThread = false;
 
 // Set UseInternal to true to use memcmp and memcpy, but that's slower for both Windows and linux
 
@@ -263,7 +258,9 @@ class CBinaryTree
     private:
         CBTEntry * root;
         int count;
-//        std::mutex mtx;
+#ifdef AN_USE_MUTEX
+        std::mutex mtx;
+#endif
 
     public:
         CBinaryTree()
@@ -302,7 +299,9 @@ class CBinaryTree
 
         bool Add( char * s, int lens )
         {
-//            lock_guard<mutex> lock( mtx );
+#ifdef AN_USE_MUTEX
+            lock_guard<mutex> lock( mtx );
+#endif
             {
                 if ( NULL == root )
                 {
@@ -1289,10 +1288,8 @@ void SortChars( char * p, int len )
 
 extern "C" int main( int argc, char * argv[] )
 {
-    timeval tvStart;
-    gettimeofday( &tvStart, 0 );
-
     high_resolution_clock::time_point tStart = high_resolution_clock::now();
+
     unique_ptr<char> acDictionary( new char[ PATH_MAX ] );
     char * pResult = 0; //realpath( argv[ 0 ], acDictionary.get() );
 
@@ -1398,8 +1395,8 @@ extern "C" int main( int argc, char * argv[] )
 
         long filelen = portable_filelen( fileDictionary.fp );
         unique_ptr<char> dictionary( new char [ filelen + 1 ] );
-        size_t lread = fread( dictionary.get(), 1, filelen, fileDictionary.fp );
-        if ( 0 == lread )
+        size_t lread = fread( dictionary.get(), filelen, 1, fileDictionary.fp );
+        if ( 1 != lread )
         {
             printf( "unable to read dictionary file\n" );
             return 0;
@@ -1462,8 +1459,6 @@ extern "C" int main( int argc, char * argv[] )
 
         dictionary.reset();
 
-        timeval tvAfterReadWords;
-        gettimeofday( &tvAfterReadWords, 0 );
         high_resolution_clock::time_point tAfterReadWords = high_resolution_clock::now();
 
         //printf( "uniquewords: %d, collisions: %d\n", uniqueWords, collisions );
@@ -1484,8 +1479,6 @@ extern "C" int main( int argc, char * argv[] )
 
         int cAnagrams = g_Results->Count();
 
-        timeval tvAfterGenerate;
-        gettimeofday( &tvAfterGenerate, 0 );
         high_resolution_clock::time_point tAfterGenerate = high_resolution_clock::now();
 
         if ( !g_IncrementalProgress )
@@ -1539,29 +1532,17 @@ extern "C" int main( int argc, char * argv[] )
 
         if ( showTime )
         {
-            timeval tvAfterRender;
-            gettimeofday( &tvAfterRender, 0 );
             high_resolution_clock::time_point tAfterRender = high_resolution_clock::now();
 
-#if 1 // old gcc chrono only has 1-second resolution!
-
-            printf( "total ms:     %u\n", getms( &tvStart, &tvAfterRender ) );
-            printf( "  dictionary: %u\n", getms( &tvStart, &tvAfterReadWords ) );
-            printf( "  generate:   %u\n", getms( &tvAfterReadWords, &tvAfterGenerate ) );
-            printf( "  render:     %u\n", getms( &tvAfterGenerate, &tvAfterRender ) );
-
-#else
-
-            long totalTime = duration_cast<std::chrono::milliseconds>( tAfterRender - tStart ).count();
-            long dictionaryTime = duration_cast<std::chrono::milliseconds>( tAfterReadWords - tStart ).count();
-            long generateTime = duration_cast<std::chrono::milliseconds>( tAfterGenerate - tAfterReadWords ).count();
-            long renderTime = duration_cast<std::chrono::milliseconds>( tAfterRender - tAfterGenerate ).count();
+            long long totalTime = duration_cast<std::chrono::milliseconds>( tAfterRender - tStart ).count();
+            long long dictionaryTime = duration_cast<std::chrono::milliseconds>( tAfterReadWords - tStart ).count();
+            long long generateTime = duration_cast<std::chrono::milliseconds>( tAfterGenerate - tAfterReadWords ).count();
+            long long renderTime = duration_cast<std::chrono::milliseconds>( tAfterRender - tAfterGenerate ).count();
 
             printf( "  " ); PrintNumberWithCommas( totalTime); printf( " milliseconds total" );
             printf( " including "); PrintNumberWithCommas( dictionaryTime ); printf( " loading+creating dictionary," );
             printf( " " ); PrintNumberWithCommas( generateTime ); printf( " generating," );
             printf( " " ); PrintNumberWithCommas( renderTime ); printf( " printing\n" );
-#endif
         }
 
 #if false
@@ -1577,7 +1558,7 @@ extern "C" int main( int argc, char * argv[] )
     }
     catch ( bad_alloc & e )
     {
-        printf( "caught exception bad_alloc -- out of RAM. If in an emulator use -h or -m to add RAM. %s\n", e.what() );
+        printf( "caught exception bad_alloc -- out of RAM. If in RVOS use -h or -m to add RAM. %s\n", e.what() );
     }
     catch ( exception & e )
     {

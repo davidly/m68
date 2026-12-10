@@ -1,7 +1,9 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <cstring>
+#include <string.h>
 #include <unistd.h>
+#include <stdlib.h>
 
 #ifndef _countof
 #define _countof( X ) ( sizeof( X ) / sizeof( X[0] ) )
@@ -158,22 +160,46 @@ void test_many()
         SMany & m = amany[ i ];
 
         if ( m.ui8 != i )
+        {
             printf( "error: i %u, ui8 is %llu, not %llu\n", (int) i, (uint64_t) m.ui8, (uint64_t) i );
+            exit( 1 );
+        }
         if ( m.ui64 != (uint64_t) i * 8 )
+        {
             printf( "error: i %u, ui64 is %llu, not %llu\n", (int) i, (uint64_t) m.ui64, (uint64_t) i * 8 );
+            exit( 1 );
+        }
         if ( m.ui16 != (uint16_t) i * 2 )
+        {
             printf( "error: i %u, ui16 is %llu, not %llu\n", (int) i, (uint64_t) m.ui16, (uint64_t) i * 2 );
+            exit( 1 );
+        }
         if ( m.ui32 != (uint32_t) i * 4 )
+        {
             printf( "error: i %u, ui32 is %llu, not %llu\n", (int) i, (uint64_t) m.ui32, (uint64_t) i * 4 );
+            exit( 1 );
+        }
 
         if ( m.i8 != - (int8_t) i )
+        {
             printf( "error: i %u, i8 is %lld, not %lld\n", (int) i, (int64_t) m.i8, - (int64_t) i );
+            exit( 1 );
+        }
         if ( m.i64 != - (int64_t) i * 8 )
+        {
             printf( "error: i %u, i64 is %lld, not %lld\n", (int) i, (int64_t) m.ui64, - (int64_t) i * 8 );
+            exit( 1 );
+        }
         if ( m.i16 != - (int16_t) i * 2 )
+        {
             printf( "error: i %u, i16 is %lld, not %lld\n", (int) i, (int64_t) m.ui16, - (int64_t) i * 2 );
+            exit( 1 );
+        }
         if ( m.i32 != - (int32_t) i * 4 )
+        {
             printf( "error: i %u, i32 is %lld, not %lld\n", (int) i, (int64_t) m.ui32, - (int64_t) i * 4 );
+            exit( 1 );
+        }
     }
 
     ShowBinaryData( (uint8_t *) amany, sizeof( amany ), 4 );
@@ -187,7 +213,7 @@ void test_static() // demonstrate endianness
     char * p = (char *) adata;
 
     for ( i = 0; i < ( sizeof( adata ) / sizeof( adata[0] ) ); i++ )
-        printf( "element %d: %ld = %u %u %u %u\n", i, adata[ i ],
+        printf( "element %d: %u = %u %u %u %u\n", i, adata[ i ],
                 * ( (uint8_t *) ( & adata[ i ] ) + 0 ),
                 * ( (uint8_t *) ( & adata[ i ] ) + 1 ),
                 * ( (uint8_t *) ( & adata[ i ] ) + 2 ),

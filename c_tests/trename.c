@@ -54,7 +54,7 @@ int main( int argc, char * argv[] )
         FILE * fA = fopen( FileA, "w" );
         if ( 0 == fA )
             error( "can't create file A" );
-    
+
         static uint8_t data[ 1024 ];
         memset( &data, 3, sizeof( data ) );
         int result = fwrite( &data, 1, sizeof( data ), fA );
@@ -63,7 +63,7 @@ int main( int argc, char * argv[] )
             printf( "result: %ld\n", result );
             error( "can't write data to file A" );
         }
-    
+
         result = fclose( fA );
         if ( 0 != result )
             error( "can't close file A" );
@@ -83,11 +83,15 @@ int main( int argc, char * argv[] )
 
     // linux (unlike windows or cp/m) supports renaming a file over an existing file!\n" );
     char acdir[ 100 ];
+#ifdef WATCOM // getcwd fails on watcom
+    strcpy( acdir, "." );
+#else
     char * pcwd = getcwd( acdir, sizeof( acdir ) );
     if ( 0 == pcwd )
         error( "getcwd failed" );
+#endif
 
-    if ( strcmp( acdir, "." ) ) // test this if we're not running on CP/M 68K, which has no directories 
+    if ( strcmp( acdir, "." ) ) // test this if we're not running on CP/M 68K, which has no directories
     {
         FILE * fA = fopen( FileA, "w" );
         if ( 0 == fA )
@@ -98,7 +102,7 @@ int main( int argc, char * argv[] )
         result = fclose( fA );
         if ( 0 != result )
             error( "can't close file A a second time" );
-    
+
         result = rename( FileA, FileB );
         if ( 0 != result )
             error( "rename A to B a second time failed" );

@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdint.h>
 #include <dirent.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -10,11 +11,103 @@
 #include <unistd.h>
 #include <fnmatch.h>
 
+#ifndef WATCOM
 extern "C" int lstat( const char *__restrict __path, struct stat *__restrict __buf );
+#endif
 
-#ifndef DT_LNK // newlib doesn't define these
+#ifndef DT_LNK // not every C runtime defines these
+    #include <errno.h>
 
+    #ifndef PATH_MAX
+    #define PATH_MAX 2048
+    #endif
+
+  #ifndef __mc68000__ // newlib68.c implements realpath
+    // Helper function to concatenate path components, handling '/'
+    static void append_path_component(char *resolved_path, const char *component)
+    {
+        size_t len = strlen(resolved_path);
+        if (len > 0 && resolved_path[len - 1] != '/') {
+            strcat(resolved_path, "/");
+        }
+        strcat(resolved_path, component);
+    } //append_path_component
+
+    char *realpath(const char *path, char *resolved_path_buffer)
+    {
+        if (path == NULL) {
+            errno = EINVAL;
+            return NULL;
+        }
+
+        char *result_buf = resolved_path_buffer;
+        if (result_buf == NULL) {
+            result_buf = (char *)malloc(PATH_MAX); // Allocate buffer if not provided
+            if (result_buf == NULL) {
+                errno = ENOMEM;
+                return NULL;
+            }
+        }
+
+        result_buf[0] = '\0'; // Initialize resolved path
+
+        // If path is relative, get current working directory
+        if (path[0] != '/') {
+            if (getcwd(result_buf, PATH_MAX) == NULL) {
+                if (resolved_path_buffer == NULL) free(result_buf);
+                return NULL;
+            }
+        } else {
+            result_buf[0] = '/';
+            result_buf[1] = '\0';
+        }
+
+        char temp_path[PATH_MAX];
+        strncpy(temp_path, path, PATH_MAX);
+        temp_path[PATH_MAX - 1] = '\0';
+
+        char *token;
+        char *saveptr;
+
+        token = strtok_r(temp_path, "/", &saveptr);
+        while (token != NULL) {
+            if (strcmp(token, ".") == 0) {
+                // Ignore '.'
+            } else if (strcmp(token, "..") == 0) {
+                // Go up one directory
+                char *last_slash = strrchr(result_buf, '/');
+                if (last_slash == result_buf) { // At root
+                    result_buf[1] = '\0';
+                } else if (last_slash != NULL) {
+                    *last_slash = '\0';
+                }
+            } else {
+                // Append the component
+                append_path_component(result_buf, token);
+
+                struct stat st;
+                if (lstat(result_buf, &st) == -1) {
+                    // Handle non-existent component or other lstat error
+                    if (resolved_path_buffer == NULL) free(result_buf);
+                    errno = ENOENT; // Example error
+                    return NULL;
+                }
+            }
+            token = strtok_r(NULL, "/", &saveptr);
+        }
+
+        // Handle trailing '/' for directories
+        if (path[strlen(path) - 1] == '/' && strcmp(result_buf, "/") != 0) {
+            append_path_component(result_buf, ""); // Add trailing slash
+        }
+
+        return result_buf;
+    } //realpath
+  #endif // __mc68000__
+
+  #ifdef __mc68000__ // newlib has fnmatch.h but no fnmatch()
   #include "fnmatch.c"
+  #endif
 
   #define DT_UNKNOWN 0
   #define DT_FIFO 1
@@ -179,14 +272,18 @@ void search( const char * pstart, const char * ppattern )
             if ( is_excluded( next ) )
                 continue;
 
+#ifdef _DIRECT_HAVE_D_TYPE
             if ( g_use_lstat )
                 pentry->d_type = DT_UNKNOWN; // really just for testing lstat()
+#endif
 
             bool is_dir = false;
             struct stat st_link;
             bool lstat_retrieved = false;
 
+#ifdef _DIRECT_HAVE_D_TYPE
             if ( DT_UNKNOWN == pentry->d_type )
+#endif
             {
                 int result = lstat( next, & st_link ); // lstat, not stat, to determine if this file is a directory, not perhaps a link to a directory
                 if ( result )
@@ -198,8 +295,10 @@ void search( const char * pstart, const char * ppattern )
                 lstat_retrieved = true;
                 is_dir = S_ISDIR( st_link.st_mode );
             }
+#ifdef _DIRECT_HAVE_D_TYPE
             else
                 is_dir = ( DT_DIR == pentry->d_type );
+#endif
 
             if ( is_dir )
                 q.push( next );

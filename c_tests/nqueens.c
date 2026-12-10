@@ -29,7 +29,11 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define N 8 // largest board size to solve
+#ifdef __mc68000__
+#define N 8 // largest board size to solve. The 68000 is slow
+#else
+#define N 10 // largest board size to solve
+#endif
 
 unsigned long solutions = 0;
 bool board[N][N] = { false };

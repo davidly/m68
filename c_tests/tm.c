@@ -1,7 +1,7 @@
-#include <stdio.h>
 #include <memory.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define allocs 69
 int logging = 1;

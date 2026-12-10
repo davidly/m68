@@ -2,10 +2,7 @@
 #include <stdint.h>
 #include <atomic>
 #include <cassert>
-
-#if 0
 #include <mutex>
-#endif
 
 template <class T> void validate( std::atomic<T> & a )
 {
@@ -70,7 +67,6 @@ int main( int argc, char * argv[] )
     std::atomic<uint64_t> ui64( 0 );
     validate( ui64 );
 
-#if 0
     // armos only has one core and supports one thread. but code will uses mutexes so validate they don't fail
 
     std::mutex mtx;
@@ -79,7 +75,6 @@ int main( int argc, char * argv[] )
     bool result = mtx.try_lock();
     assert( true );
     mtx.unlock();
-#endif
 
     printf( "test atomic completed with great success\n" );
     return 0;

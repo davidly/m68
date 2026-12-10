@@ -4,6 +4,7 @@
 #include <cfloat>
 #include <assert.h>
 #include <new>
+#include <stdlib.h>
 
 using namespace std;
 
@@ -112,7 +113,9 @@ int pi_digit( size_t n )
     double r = 16.0 * f;
     int x = (int) r;
 
-    //printf( "resulting sum %lf, f %lf, r %lf, x: %d\n", sum, f, r, x );
+    if ( x < 0 || x > 15 )
+        printf( "resulting sum %lf, f %lf, r %lf, x: %d\n", sum, f, r, x );
+
     assert( x >= 0 && x <= 15 );
     return x;
 } //pi_digit
@@ -150,7 +153,7 @@ int main( int argc, char * argv[] )
         countGenerated = 128 * countGenerated128;
     }
 
-    printf( "startingOffset128: %d, startingOffset: %d, countGenerated128 %d, countGenerated %d\n",
+    printf( "startingOffset128: %zd, startingOffset: %zd, countGenerated128 %zd, countGenerated %zd\n",
             startingOffset128, startingOffset, countGenerated128, countGenerated );
 
     size_t bufsize = 1 + countGenerated;
@@ -161,7 +164,7 @@ int main( int argc, char * argv[] )
     size_t startInChunks = ( startingOffset128 * 128 ) / chunkSize;
     size_t limitInChunks = ( startInChunks + ( countGenerated128 * 128 ) ) / chunkSize;
 
-    printf( "startInChunks: %d, limitInChunks %d\n", startInChunks, limitInChunks );
+    printf( "startInChunks: %zd, limitInChunks %zd\n", startInChunks, limitInChunks );
 
     size_t complete = 0;
     size_t generatedChunks = countGenerated128 * 129 / chunkSize;

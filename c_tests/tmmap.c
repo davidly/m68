@@ -1,25 +1,91 @@
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <unistd.h>
-#include <cstdlib>
-#include <cstring>
-#include <cerrno>
-
-//#include <sys/mman.h>
-
-#ifndef MAP_PRIVATE
-
+#ifdef __mc68000__ // newlib has no sys/mman.h; newlib68.c implements these
 #define MAP_PRIVATE 0x2
 #define MAP_ANONYMOUS 0x20
 #define MREMAP_MAYMOVE 0x1
 #define PROT_READ 0x1
 #define PROT_WRITE 0x2
-
+#define MAP_FAILED ( (void *) -1 )
 extern "C" void * mmap( void * address, size_t length, int prot, int flags, int fd, off_t offset );
 extern "C" int munmap( void * address, size_t length );
 extern "C" void * mremap( void * old_address, size_t old_size, size_t new_size, int flags, ... );
-
+#else
+#include <sys/mman.h>
 #endif
+#include <cstdlib>
+#include <cstring>
+#include <string.h>
+#include <cerrno>
+
+#ifdef WATCOM
+    #define MREMAP_MAYMOVE 1
+
+    /* mremap_ow.c - Open Watcom Linux i386 */
+
+    #include <stdarg.h>
+    #include <sys/mman.h>
+    #include <errno.h>
+
+    /* Linux i386 syscall number */
+    #ifndef SYS_mremap
+    #define SYS_mremap 163
+    #endif
+
+    #ifndef MREMAP_MAYMOVE
+    #define MREMAP_MAYMOVE 1
+    #endif
+
+    #ifndef MREMAP_FIXED
+    #define MREMAP_FIXED   2
+    #endif
+
+    /* Optional, only on newer Linux kernels */
+    #ifndef MREMAP_DONTUNMAP
+    #define MREMAP_DONTUNMAP 4
+    #endif
+
+    /* Raw 5-arg Linux i386 syscall via int 0x80 */
+    static long linux_syscall5(long nr, long a, long b, long c, long d, long e);
+    #pragma aux linux_syscall5 =        \
+        "int 0x80"                      \
+        __parm [__eax] [__ebx] [__ecx] [__edx] [__esi] [__edi] \
+        __value [__eax]                 \
+        __modify [__eax]
+
+    void *mremap(void *old_address, size_t old_size,
+                 size_t new_size, int flags, ...)
+    {
+        void *new_address = (void *)0;
+        long rc;
+        va_list ap;
+
+        if (flags & MREMAP_FIXED) {
+            va_start(ap, flags);
+            new_address = va_arg(ap, void *);
+            va_end(ap);
+        }
+
+        rc = linux_syscall5(
+            SYS_mremap,
+            (long)old_address,
+            (long)old_size,
+            (long)new_size,
+            (long)flags,
+            (long)new_address
+        );
+
+        /* Linux syscalls return -errno in range -1..-4095 on failure */
+        if ((unsigned long)rc >= (unsigned long)-4095L) {
+            errno = -(int)rc;
+            return MAP_FAILED;
+        }
+
+        return (void *)rc;
+    }
+#endif // WATACOM
 
 void validate( void * amaps[], size_t i, size_t size )
 {

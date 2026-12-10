@@ -20,17 +20,19 @@ int main()
     int i, j, result;
     long int seek_offset, file_offset;
 
-#if 0
+#if 1
     printf( "O_CREATE %x\n", O_CREAT );
     printf( "O_RDWR %x\n", O_RDWR );
     printf( "O_TRUNC %x\n", O_TRUNC );
-    printf( "S_IRWXU %x\n", S_IRWXU );
-    printf( "S_IRWXG %x\n", S_IRWXU );
-    printf( "S_IRWXO %x\n", S_IRWXO );
+    //printf( "S_IRWXU %x\n", S_IRWXU );
+    //printf( "S_IRWXG %x\n", S_IRWXU );
+    //printf( "S_IRWXO %x\n", S_IRWXO );
+#ifndef WATCOM
     fflush( stdout );
 #endif
+#endif
 
-    int fd = open( "trw.dat", O_CREAT | O_RDWR | O_TRUNC, S_IRWXU | S_IRWXG | S_IRWXO );
+    int fd = open( "trw.dat", O_CREAT | O_RDWR | O_TRUNC, 0x1ff );
     if ( -1 == fd )
         show_error( "unable to create data file" );
 
@@ -46,7 +48,9 @@ int main()
             show_error( "unable to write to file" );
     }
 
+#ifndef WATCOM
     fdatasync( fd );
+#endif
     fsync( fd );
     close( fd );
 

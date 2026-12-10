@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <setjmp.h>
+#include <stdlib.h>
 
 static jmp_buf buf;
 
@@ -25,5 +26,5 @@ int main()
         printf( "back in main\n" ); // prints
 
     printf( "falling out of main\n" );
-    return 0;
+    exit( 642 );
 }
