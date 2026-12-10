@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdint.h>
+
 // these values are typical for Linux on modern ISAs, but probably different from older 68000 Linux distributions
 
 #define NCCS 0x20
