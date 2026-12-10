@@ -5,11 +5,29 @@
 #include <stdio.h>
 #include <fcntl.h>
 
+#ifdef __STDC_VERSION__
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+typedef uint32_t record_word;
+#define CREATE_MODE 0600
+#else
+/* The Aztec compilers have 32-bit longs and their own creat mode. */
+typedef unsigned long record_word;
+#define CREATE_MODE 2
+long lseek();
+#endif
+
 #define RECSIZE    128
 #define LASTVALID  0x3ffffL     /* highest legal cp/m-68k random record number */
 #define TBIG_FILE  "tbig.dat"
+#define PAYLOAD_WORDS  ( RECSIZE / sizeof( record_word ) - 1 )
+#define PATTERN_WORDS  ( 256 / sizeof( record_word ) + PAYLOAD_WORDS )
 
-long lseek();
+/* Initialize the payload in byte order so native word copies preserve it
+   on either endian. Keep one aligned pattern for each starting byte phase. */
+static record_word patterns[ sizeof( record_word ) ][ PATTERN_WORDS ];
+static int little_endian;
 
 long str_to_long( s ) char * s;
 {
@@ -31,48 +49,72 @@ long str_to_long( s ) char * s;
     return neg ? -v : v;
 }
 
-long get_stamp( b ) char * b;
+static void init_patterns()
 {
-    long v;
+    unsigned int phase, i;
+    record_word one;
+    unsigned char * bytes;
 
-    v  = ( (long) b[0] & 0xffL ) << 24;
-    v |= ( (long) b[1] & 0xffL ) << 16;
-    v |= ( (long) b[2] & 0xffL ) <<  8;
-    v |=   (long) b[3] & 0xffL;
-    return v;
+    one = 1;
+    little_endian = *(unsigned char *) &one;
+    for ( phase = 0; phase < sizeof( record_word ); phase++ )
+    {
+        bytes = (unsigned char *) patterns[ phase ];
+        for ( i = 0; i < sizeof( patterns[0] ); i++ )
+            bytes[ i ] = (unsigned char) ( i + phase );
+    }
 }
 
-fill_record( rec, b ) long rec; char * b;
+/* Record stamps on disk are always big-endian. The same conversion
+   encodes a record number and decodes a stamp read from disk. */
+static record_word stamp_order( stamp ) record_word stamp;
 {
-    long i;
-
-    b[0] = (char) ( ( rec >> 24 ) & 0xff );
-    b[1] = (char) ( ( rec >> 16 ) & 0xff );
-    b[2] = (char) ( ( rec >>  8 ) & 0xff );
-    b[3] = (char) (   rec         & 0xff );
-    for ( i = 4; i < RECSIZE; i++ )
-        b[ i ] = (char) ( ( rec + i ) & 0xff );
+    if ( !little_endian )
+        return stamp;
+    return ( stamp << 24 ) | ( ( stamp & 0xff00L ) << 8 ) |
+           ( ( stamp >> 8 ) & 0xff00L ) | ( stamp >> 24 );
 }
 
-int check_record( rec, b ) long rec; char * b;
+static record_word * record_payload( rec ) long rec;
 {
-    long i;
+    int first;
 
-    if ( get_stamp( b ) != rec )
+    first = ( (int) ( rec & 0xffL ) + sizeof( record_word ) ) & 0xff;
+    return &patterns[ first & 3 ][ first >> 2 ];
+}
+
+static void fill_record( rec, b ) long rec; record_word * b;
+{
+    int i;
+    record_word * expected;
+
+    *b++ = stamp_order( (record_word) rec );
+    expected = record_payload( rec );
+    for ( i = PAYLOAD_WORDS; i; i-- )
+        *b++ = *expected++;
+}
+
+static int check_record( rec, b ) long rec; record_word * b;
+{
+    int i;
+    record_word * expected;
+
+    if ( *b++ != stamp_order( (record_word) rec ) )
         return 0;
-    for ( i = 4; i < RECSIZE; i++ )
-        if ( b[ i ] != (char) ( ( rec + i ) & 0xff ) )
+    expected = record_payload( rec );
+    for ( i = PAYLOAD_WORDS; i; i-- )
+        if ( *b++ != *expected++ )
             return 0;
     return 1;
 }
 
-int show_error( str ) char * str;
+static void show_error( str ) char * str;
 {
     printf( "error: %s\n", str );
     exit( 1 );
 }
 
-probe_one( fd, rec, buf ) int fd; long rec; char * buf;
+static void probe_one( fd, rec, buf ) int fd; long rec; record_word * buf;
 {
     long offset, result;
 
@@ -94,14 +136,14 @@ probe_one( fd, rec, buf ) int fd; long rec; char * buf;
     if ( check_record( rec, buf ) )
         printf( "  record %ld (offset %ld): OK\n", rec, offset );
     else
-        printf( "  record %ld (offset %ld): MISMATCH (stamp %ld)\n", rec, offset, get_stamp( buf ) );
+        printf( "  record %ld (offset %ld): MISMATCH (stamp %lu)\n", rec, offset, (unsigned long) stamp_order( buf[0] ) );
 }
 
 int main( argc, argv ) int argc; char * argv[];
 {
     long lastrec, rec, ok, bad, offset, seek_result;
     int fd, result;
-    char buf[ RECSIZE ];
+    record_word buf[ RECSIZE / sizeof( record_word ) ];
 
     lastrec = LASTVALID;
     if ( argc > 1 )
@@ -110,10 +152,11 @@ int main( argc, argv ) int argc; char * argv[];
     printf( "tbig: validating %ld records (%ld bytes)\n", lastrec + 1L, ( lastrec + 1L ) * (long) RECSIZE );
 
     unlink( TBIG_FILE );
-    fd = creat( TBIG_FILE, 2 );
+    fd = creat( TBIG_FILE, CREATE_MODE );
     if ( -1 == fd )
         show_error( "unable to create data file" );
 
+    init_patterns();
     printf( "writing sequentially" );
     for ( rec = 0; rec <= lastrec; rec++ )
     {
@@ -155,7 +198,7 @@ int main( argc, argv ) int argc; char * argv[];
         {
             bad++;
             if ( bad <= 10L )
-                printf( "\nMISMATCH at record %ld (stamp read back: %ld)\n", rec, get_stamp( buf ) );
+                printf( "\nMISMATCH at record %ld (stamp read back: %lu)\n", rec, (unsigned long) stamp_order( buf[0] ) );
         }
         if ( 0L == ( rec & 0xffffL ) )
             printf( "." );

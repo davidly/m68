@@ -246,8 +246,8 @@ fprintf( stderr ) says hello
 test TBIG 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002528  Data: 00026c  Udata: 0004d0  Total: 002c64
-63 symbols successfully copied
+Base: 000000   Code: 002568  Data: 00026c  Udata: 000ac2  Total: 003296
+58 symbols successfully copied
 tbig: validating 262144 records (33554432 bytes)
 writing sequentially....
 verifying sequentially....

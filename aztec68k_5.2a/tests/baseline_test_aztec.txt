@@ -224,8 +224,8 @@ Base: 000000   Code: 0031e8  Data: 0003f4  Udata: 0004e0  Total: 003abc
 success
 test TBIG
 Aztec C68K Rom Linker 5.2a  Jul 16 1991 17:27:38
-Base: 000000   Code: 00382c  Data: 0003f0  Udata: 0004e0  Total: 0040fc
-80 symbols successfully copied
+Base: 000000   Code: 0038a4  Data: 0003f0  Udata: 000ad4  Total: 004768
+75 symbols successfully copied
 tbig: validating 262144 records (33554432 bytes)
 writing sequentially....
 verifying sequentially....
