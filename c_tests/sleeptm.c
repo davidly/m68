@@ -108,7 +108,7 @@ int main( int argc, char * argv[] )
     system_ms = ( usage.ru_stime.tv_sec * 1000 ) + ( usage.ru_stime.tv_usec / 1000 );
 
     // surely some time was consumed by the busy loop
-    if ( 0 == user_ms || 0 == system_ms )
+    if ( 0 == user_ms && 0 == system_ms )
         printf( "getrusage user time in ms: %llu, system time %llu\n", user_ms, system_ms );
 
     high_resolution_clock::time_point tEnd = high_resolution_clock::now();
