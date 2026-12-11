@@ -404,9 +404,9 @@ string UnescapeBASICString( string & str )
 
 struct Variable
 {
-    Variable( const char * v )
+    Variable( const char * v ) : value( 0 ), dimensions( 0 ), references( 0 ), mos6502ZeroPage( false )
     {
-        memset( this, 0, sizeof *this );
+        dims[ 0 ] = dims[ 1 ] = 0;
         assert( strlen( v ) <= 3 );
         strcpy_s( name, _countof( name ), v );
         my_strlwr( name );

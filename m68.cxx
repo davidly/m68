@@ -5551,8 +5551,45 @@ void emulator_invoke_svc( CPUClass & cpu )
         case SYS_ioctl:
         {
             int fd = (int) ACCESS_REG( REG_ARG0 );
-            unsigned long request = (unsigned long) ACCESS_REG( REG_ARG1 ) & 0xffff;
+            unsigned long request = (uint32_t) ACCESS_REG( REG_ARG1 );
             tracer.Trace( "  ioctl fd %d, request %lx\n", fd, request );
+
+#if ( defined( ARMOS ) || defined( RVOS ) || defined( X64OS ) || defined( X32OS ) ) && defined( __linux__ ) && \
+    ( defined( __aarch64__ ) || defined( __x86_64__ ) || defined( __i386__ ) || defined( __riscv ) ) && \
+    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+            // These hosts share the guest Linux termios2 layout and ioctl numbers.
+            // Keep both numeric speeds and the requested set/flush semantics intact.
+            const unsigned long guest_tcgets2 = 0x802c542a;
+            if ( fd >= 0 && fd <= 2 &&
+                 ( request == guest_tcgets2 || ( request >= 0x402c542b && request <= 0x402c542d ) ) )
+            {
+                struct
+                {
+                    uint32_t iflag, oflag, cflag, lflag;
+                    uint8_t line, cc[ 19 ];
+                    uint32_t ispeed, ospeed;
+                } terminal;
+                static_assert( sizeof( terminal ) == 44, "Linux termios2 layout" );
+                uint8_t * guest = cpu.getmem( ACCESS_REG( REG_ARG2 ) );
+                if ( request != guest_tcgets2 )
+                    memcpy( &terminal, guest, sizeof( terminal ) );
+
+                int result = ioctl( fd, request, &terminal );
+                if ( result == 0 )
+                {
+                    if ( request == guest_tcgets2 )
+                        memcpy( guest, &terminal, sizeof( terminal ) );
+                    g_termios.c_iflag = terminal.iflag;
+                    g_termios.c_oflag = terminal.oflag;
+                    g_termios.c_cflag = terminal.cflag;
+                    g_termios.c_lflag = terminal.lflag;
+                    memcpy( g_termios.c_cc, terminal.cc, sizeof( g_termios.c_cc ) );
+                }
+                update_result_errno( cpu, result );
+                break;
+            }
+#endif
+            request &= 0xffff;
             struct local_kernel_termios * pt = (struct local_kernel_termios *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
             errno = ENOTTY;
             int result = -1;
