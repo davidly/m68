@@ -5554,11 +5554,11 @@ void emulator_invoke_svc( CPUClass & cpu )
             unsigned long request = (uint32_t) ACCESS_REG( REG_ARG1 );
             tracer.Trace( "  ioctl fd %d, request %lx\n", fd, request );
 
-#if ( defined( ARMOS ) || defined( RVOS ) || defined( X64OS ) || defined( X32OS ) ) && defined( __linux__ ) && \
-    ( defined( __aarch64__ ) || defined( __x86_64__ ) || defined( __i386__ ) || defined( __riscv ) ) && \
-    __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-            // These hosts share the guest Linux termios2 layout and ioctl numbers.
-            // Keep both numeric speeds and the requested set/flush semantics intact.
+#if ( defined( ARMOS ) || defined( RVOS ) || defined( X64OS ) || defined( X32OS ) ) && \
+    ( defined( _WIN32 ) || ( defined( __linux__ ) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && \
+    ( defined( __aarch64__ ) || defined( __x86_64__ ) || defined( __i386__ ) || defined( __riscv ) ) ) )
+            // Linux hosts share the guest termios2 ABI. On Windows the console
+            // state supplies the flags and control characters used by guest I/O.
             const unsigned long guest_tcgets2 = 0x802c542a;
             if ( fd >= 0 && fd <= 2 &&
                  ( request == guest_tcgets2 || ( request >= 0x402c542b && request <= 0x402c542d ) ) )
@@ -5574,7 +5574,41 @@ void emulator_invoke_svc( CPUClass & cpu )
                 if ( request != guest_tcgets2 )
                     memcpy( &terminal, guest, sizeof( terminal ) );
 
+#if defined( _WIN32 )
+                if ( !isatty( fd ) )
+                {
+                    errno = ENOTTY;
+                    update_result_errno( cpu, -1 );
+                    break;
+                }
+
+                static uint32_t input_speed = 38400;
+                static uint32_t output_speed = 38400;
+                static uint8_t line_discipline = 0;
+                static uint8_t last_control_char = 0;
+                if ( request == guest_tcgets2 )
+                {
+                    terminal.iflag = g_termios.c_iflag;
+                    terminal.oflag = g_termios.c_oflag;
+                    terminal.cflag = g_termios.c_cflag;
+                    terminal.lflag = g_termios.c_lflag;
+                    terminal.line = line_discipline;
+                    memcpy( terminal.cc, g_termios.c_cc, sizeof( g_termios.c_cc ) );
+                    terminal.cc[ 18 ] = last_control_char;
+                    terminal.ispeed = input_speed;
+                    terminal.ospeed = output_speed;
+                }
+                else
+                {
+                    input_speed = terminal.ispeed;
+                    output_speed = terminal.ospeed;
+                    line_discipline = terminal.line;
+                    last_control_char = terminal.cc[ 18 ];
+                }
+                int result = 0;
+#else
                 int result = ioctl( fd, request, &terminal );
+#endif
                 if ( result == 0 )
                 {
                     if ( request == guest_tcgets2 )
