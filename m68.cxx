@@ -5568,7 +5568,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                     uint32_t iflag, oflag, cflag, lflag;
                     uint8_t line, cc[ 19 ];
                     uint32_t ispeed, ospeed;
-                } terminal;
+                } terminal = {};
                 static_assert( sizeof( terminal ) == 44, "Linux termios2 layout" );
                 uint8_t * guest = cpu.getmem( ACCESS_REG( REG_ARG2 ) );
                 if ( request != guest_tcgets2 )
