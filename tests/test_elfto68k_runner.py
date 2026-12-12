@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -31,21 +32,30 @@ args=sys.argv[1:];cwd=pathlib.Path.cwd()
 image=next(x for x in args if x.endswith('.68K'))
 allowed={'M68.68K',image}
 if image=='M68.68K':allowed.add('TRW.68K')
-if image in ('BA.68K','AN.68K','FF.68K'):allowed.add('NA.68K')
+if image in ('BA.68K','AN.68K','FF.68K','TTYPES.68K'):allowed.add('NA.68K')
 if {x.name for x in cwd.glob('*.68K')}-allowed:sys.exit(127)
 with (cwd.parent/'events').open('a') as f:f.write(json.dumps(args)+'\\n')
 print('ran '+image)
 sys.exit(37 if image=='HIDAVE.68K' else 0)
 ''')
         self.command = [sys.executable, str(guest)]
-        self.build_directory = None
+        self.build_directory = self.broken = self.slow = None
 
-    def build(self, apps, output, opt, toolchain, jobs):
+    def build(self, apps, output, opt, toolchain, jobs, ready):
         self.build_directory = output
         for app in apps:
+            if app == self.broken:
+                raise RuntimeError('fake compile failure')
+            if app == self.slow:  # every other guest must run before this one is built
+                deadline = time.monotonic() + 10
+                while not self.events.is_file() or 'FF.68K' not in self.events.read_text():
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('guests waited for an unrelated build')
+                    time.sleep(.01)
             (output / app).mkdir()
             (output / app / 'build.log').write_text('converted ' + app + '\n')
             (output / app / (app.upper() + '.68K')).write_text(app)
+            ready(app)
 
     def test_ordered_execution_does_not_expose_future_builds(self):
         builder = mock.Mock()
@@ -66,6 +76,33 @@ sys.exit(37 if image=='HIDAVE.68K' else 0)
         transcript = (self.folder / 'test_elfto68k.txt').read_text()
         self.assertLess(transcript.index('converted hidave'), transcript.index('running hidave'))
         self.assertLess(transcript.index('ran HIDAVE.68K'), transcript.index('building trw'))
+
+    def run_apps(self, apps):
+        builder = mock.Mock()
+        # Build the slow app last
+        builder.build_guests.side_effect = lambda apps, *args, **kwargs: self.build(
+            sorted(apps, key=lambda app: app == self.slow), *args, **kwargs)
+        with mock.patch.object(self.runner, 'APPS', apps), \
+                mock.patch.object(self.runner, 'emulator_command', return_value=self.command), \
+                mock.patch.object(self.runner, 'build_converter'), \
+                mock.patch.dict(os.environ, EMULATOR_RUNALL_CHILD='1'):
+            return self.runner.run_suite('normal', '1', {'version': '16.2.0'}, 2, builder)
+
+    def test_guests_run_while_ttypes_compiles_and_transcript_keeps_its_order(self):
+        self.slow = 'ttypes'
+        self.assertEqual(self.run_apps(['hidave', 'ttypes', 'lenum']), 0)
+        events = [json.loads(line)[0] for line in self.events.read_text().splitlines()]
+        self.assertEqual(events, ['HIDAVE.68K', 'LENUM.68K', 'BA.68K', 'AN.68K', 'FF.68K', 'TTYPES.68K'])
+        lines = (self.folder / 'test_elfto68k.txt').read_text().splitlines()
+        self.assertEqual([line for line in lines if line.startswith('ran ')],
+                         ['ran ' + app + '.68K' for app in ('HIDAVE', 'TTYPES', 'LENUM', 'BA', 'AN', 'FF')])
+
+    def test_build_failure_stops_the_suite_and_keeps_earlier_output(self):
+        self.broken = 'lenum'
+        with self.assertRaisesRegex(RuntimeError, 'fake compile failure'):
+            self.run_apps(['hidave', 'lenum'])
+        self.assertIn('ran HIDAVE.68K', (self.folder / 'test_elfto68k.txt').read_text())
+        self.assertFalse(self.build_directory.exists())
 
     def test_windows_inherited_command_preserves_quoting_and_wildcards(self):
         inherited = r'"C:\Program Files\m68.exe" -h:180 "D:\nested emulators\bin\m68"'

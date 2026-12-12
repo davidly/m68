@@ -344,7 +344,9 @@ main tests, with `elfto68k` first. This also lets directory scans see their
 completed filesystem state. `elfto68k` has the highest scheduling priority.
 Priorities apply only to independent jobs: shared-file ordering and explicit
 barriers remain enforced. Transcript and report ordering stay unchanged.
-`--list` displays priorities. To run just these additions:
+`--list` displays priorities. `elfto68k` runs each test as soon as it's compiled,
+while others are still compiling. `ttypes` takes the longest to compile, so it runs
+last; the transcript keeps the original order. To run just these additions:
 
 ```sh
 python3 runall.py --suite elfto68k --suite aztec --suite aztec52

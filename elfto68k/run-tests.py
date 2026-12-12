@@ -1,9 +1,13 @@
-"""Portable elfto68k suite: parallel native compiles, ordered guest execution."""
+"""Portable elfto68k suite: parallel native compiles, ordered guest execution.
+
+Guests run one at a time, each as soon as it's built, while others are still compiling."""
 import argparse
+import concurrent.futures
 import datetime
 import importlib.util
 import os
 from pathlib import Path
+import queue
 import shlex
 import shutil
 import subprocess
@@ -14,6 +18,9 @@ ROOT = Path(__file__).resolve().parent
 APPS = '''hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao
 tcmp ttypes tarray trw trw2 terrno mm_old fileops tpi t_setjmp td tf tap tphi
 mm ts glob nantst pis tfo nqueens nq1d fopentst lenum tex trename termiosf'''.split()
+
+# These take the longest to compile, so run them last. The transcript has them in the order above.
+RUN_LAST = ['ttypes']
 
 
 def load_builder():
@@ -57,24 +64,34 @@ def build_converter(log):
     subprocess.run(command, cwd=ROOT, stdout=log, check=True)
 
 
+class Builds:
+    """Guests that are being compiled on another thread."""
+    def __init__(self, pool, builder, apps, work, opt, toolchain, jobs):
+        self.events = queue.Queue()  # names of apps that are built, then None
+        self.built = set()
+        self.future = pool.submit(builder.build_guests, apps, work, opt, toolchain, jobs,
+                                  ready=self.events.put)
+        self.future.add_done_callback(lambda _: self.events.put(None))
+
+    def wait(self, app):
+        while app not in self.built:
+            name = self.events.get()
+            if name is None:
+                self.future.result()  # raises if a build failed
+                raise RuntimeError('No build of ' + app)
+            self.built.add(name)
+
+
 def run_suite(mode, opt, toolchain, jobs, builder):
     transcript = ROOT / 'test_elfto68k.txt'
     command = emulator_command(mode)
     with transcript.open('w', encoding='utf-8') as log:
         log.write(datetime.datetime.now().astimezone().isoformat() + '\n')
 
-        def record(text):
+        def record(text, output=log):
             print(text, flush=True)
-            log.write(text + '\n')
-            log.flush()
-
-        def run_guest(arguments):
-            log.flush()
-            result = subprocess.run(guest_command(command, arguments), cwd=ROOT, stdout=log)
-            # Some guests deliberately return nonzero (hidave returns 37).
-            # Launch errors still fail the suite; output is checked afterward.
-            if result.returncode in (126, 127) or result.returncode < 0:
-                raise RuntimeError('Guest launch failed: ' + str(arguments))
+            output.write(text + '\n')
+            output.flush()
 
         (ROOT / 'sys').mkdir(exist_ok=True)
         for source in (ROOT.parent / 'c_tests/sys').iterdir():
@@ -83,37 +100,57 @@ def run_suite(mode, opt, toolchain, jobs, builder):
         record('building elfto68k')
         build_converter(log)
         record('building m68')
-        with tempfile.TemporaryDirectory(prefix='elfto68k-build-') as temporary:
+        # The pool is inside the directory's scope so that compiles finish before it's removed.
+        with tempfile.TemporaryDirectory(prefix='elfto68k-build-') as temporary, \
+                concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
             work = Path(temporary)
-            builder.build_guests(['m68'] + APPS + ['na', 'ba', 'an', 'ff'], work,
-                                 opt, toolchain, jobs)
+            extra = [('ba', ['TP.BAS']), ('an', ['david', 'lee']), ('ff', ['-i', 'M*.68K'])]
+            builds = Builds(pool, builder, ['m68'] + APPS + ['na'] + [app for app, _ in extra],
+                            work, opt, toolchain, jobs)
 
-            def install(app):
-                log.write((work / app / 'build.log').read_text(errors='replace'))
-                log.flush()
+            def install(app, output):
+                builds.wait(app)
+                output.write((work / app / 'build.log').read_text(errors='replace'))
+                output.flush()
                 destination = ROOT / (app.upper() + '.68K')
                 shutil.copy2(work / app / destination.name, destination)
 
-            install('m68')
-            for app in APPS:
-                record('building ' + app)
-                install(app)
-                record('running ' + app)
+            def run_guest(arguments, output):
+                output.flush()
+                result = subprocess.run(guest_command(command, arguments), cwd=ROOT, stdout=output)
+                # Some guests deliberately return nonzero (hidave returns 37).
+                # Launch errors still fail the suite; output is checked afterward.
+                if result.returncode in (126, 127) or result.returncode < 0:
+                    raise RuntimeError('Guest launch failed: ' + str(arguments))
+
+            def test(app, arguments, output):
+                record('building ' + app, output)
+                install(app, output)
+                record('running ' + app, output)
                 image = app.upper() + '.68K'
-                run_guest([image])
+                run_guest([image] + arguments, output)
                 if app == 'trw':
-                    record('running trw in m68.68k')
-                    run_guest(['-h:120', 'M68.68K', '-h:4', 'TRW.68K'])
+                    record('running trw in m68.68k', output)
+                    run_guest(['-h:120', 'M68.68K', '-h:4', 'TRW.68K'], output)
                 (ROOT / image).unlink()
-            record('building na')
-            install('na')  # Compile-only; retain NA.68K as before.
-            for app, arguments in [('ba', ['TP.BAS']), ('an', ['david', 'lee']), ('ff', ['-i', 'M*.68K'])]:
-                record('building ' + app)
-                install(app)
-                record('running ' + app)
-                image = app.upper() + '.68K'
-                run_guest([image] + arguments)
-                (ROOT / image).unlink()
+
+            # Each test writes to its own file. Join them in order, even if one fails.
+            tests = [(app, []) for app in APPS] + [('na', None)] + extra
+            sections = {app: work / (app + '.txt') for app, _ in tests}
+            try:
+                install('m68', log)
+                for app, arguments in sorted(tests, key=lambda item: item[0] in RUN_LAST):
+                    with sections[app].open('w', encoding='utf-8') as output:
+                        if arguments is None:
+                            record('building ' + app, output)
+                            install(app, output)  # Compile-only; retain NA.68K as before.
+                        else:
+                            test(app, arguments, output)
+            finally:
+                log.flush()
+                for path in sections.values():
+                    if path.is_file():
+                        log.buffer.write(path.read_bytes())
         log.write(datetime.datetime.now().astimezone().isoformat() + '\n')
     if os.environ.get('EMULATOR_RUNALL_CHILD') != '1':
         return subprocess.call([sys.executable, str(ROOT / 'compare-baseline.py'),

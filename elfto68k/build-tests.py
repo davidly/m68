@@ -53,9 +53,16 @@ def select_toolchain(version=None, host=None):
 
 def compile_flags(app, opt, toolchain):
     version = toolchain['version']
-    if app == 'ttypes' and version == '8.2.0' and opt == '1':
-        opt = '2'  # GCC 8.2 xfgnulib's out-of-line LDBL_MIN conversion is broken.
-    flags = ['-mcpu=68000', '-x', 'c++', '-fno-use-cxa-atexit', '-O' + opt,
+    optimize = ['-O' + opt]
+    if app == 'ttypes' and opt == '1':
+        # By far the slowest test to compile. These print the same results as the slower options.
+        if version == '8.2.0':
+            # GCC 8.2 xfgnulib's out-of-line LDBL_MIN conversion is broken. Like -O2, but in less
+            # time, these two do that conversion and signed overflow at compile time.
+            optimize += ['-finline-small-functions', '-ftree-vrp']
+        elif version == '16.2.0':
+            optimize = ['-O0']
+    flags = ['-mcpu=68000', '-x', 'c++', '-fno-use-cxa-atexit', *optimize,
              '-ffunction-sections', '-fdata-sections']
     if app == 'm68':
         flags += ['-DTARGET_BIG_ENDIAN', '-DM68', '-DNDEBUG']
@@ -89,7 +96,8 @@ def compile_command(app, opt, toolchain, runtime=None):
     return command
 
 
-def build_guests(apps, output, opt, toolchain, jobs):
+def build_guests(apps, output, opt, toolchain, jobs, ready=None):
+    """Build apps. ready is called in this thread with the name of each app when it's built."""
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
 
@@ -151,7 +159,8 @@ def build_guests(apps, output, opt, toolchain, jobs):
         (work / (app + '.elf')).unlink()
         return app
 
-    priority = {'m68': 0, 'mm_old': 1, 'na': 2, 'ba': 3}
+    # Start the slowest first. Otherwise, keep the caller's order, which is the order they'll run.
+    priority = {'ttypes': 0, 'm68': 1, 'mm': 2, 'mm_old': 3}
     apps = sorted(apps, key=lambda app: priority.get(app, 4))
     print('Building %d elfto68k guests with %d workers' % (len(apps), jobs), flush=True)
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
@@ -159,7 +168,10 @@ def build_guests(apps, output, opt, toolchain, jobs):
         futures = [pool.submit(build, app) for app in apps]
         try:
             for future in concurrent.futures.as_completed(futures):
-                print('Built ' + future.result(), flush=True)
+                app = future.result()
+                print('Built ' + app, flush=True)
+                if ready:
+                    ready(app)
         except Exception as error:
             for future in futures:
                 future.cancel()

@@ -134,9 +134,9 @@ class Elfto68kBuildTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         runtime = [c for c in self.commands if '-c' in c and 'nlcpm.c' in c]
         compat = [c for c in self.commands if '-c' in c and any('m68_ieee_compat.c' in s for s in c)]
-        self.assertEqual(len(runtime), 3)  # m68, ordinary -O1, and ttypes -O2
+        self.assertEqual(len(runtime), 3)  # m68, ordinary -O1, and ttypes
         self.assertEqual(len(compat), 3)
-        self.assertEqual(sum('-O2' in c for c in runtime), 1)
+        self.assertEqual(sum('-ftree-vrp' in c for c in runtime), 1)
         self.assertEqual(sum('-DM68' in c for c in runtime), 1)
         links = {c[c.index('-o') + 1]: c for c in self.commands if '-static' in c}
         def bsp(command):
@@ -163,7 +163,28 @@ class Elfto68kBuildTests(unittest.TestCase):
         result = self.run_build(['ttypes'], version='8.2.0', FAKE_VERSION='8.2.0')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         first = json.loads((self.root / 'events').read_text().splitlines()[0])
-        self.assertEqual(first, ['ttypes', 'start', '2', '8.2.0'])
+        self.assertEqual(first, ['ttypes', 'start', '1', '8.2.0'])
+        link = next(c for c in self.commands if 'ttypes.elf' in c and '-static' in c)
+        self.assertIn('-finline-small-functions', link)
+        self.assertIn('-ftree-vrp', link)
+
+    def test_ttypes_compiles_faster_only_at_the_default_level(self):
+        tc = {'version': '16.2.0', 'include': 'i', 'prefix': self.prefix, 'host': 'linux'}
+        self.assertIn('-O0', self.builder.compile_flags('ttypes', '1', tc))
+        self.assertIn('-O3', self.builder.compile_flags('ttypes', '3', tc))
+        self.assertIn('-O1', self.builder.compile_flags('tm', '1', tc))
+
+    def test_ready_is_called_as_each_app_is_built(self):
+        ready = []
+        def note(app):
+            self.assertTrue((self.output / app / (app.upper() + '.68K')).is_file())
+            ready.append(app)
+        with mock.patch.dict(os.environ, self.env), \
+                mock.patch.object(subprocess, 'check_output', side_effect=self.query), \
+                mock.patch.object(subprocess, 'run', side_effect=self.tool), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.builder.build_guests(['ba', 'ff'], self.output, '1', self.builder.select_toolchain(), 1, note)
+        self.assertEqual(ready, ['ba', 'ff'])
 
     def test_invalid_worker_count_is_rejected(self):
         result = self.run_build(['ba'], BUILD_JOBS='0')
