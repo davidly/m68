@@ -5339,7 +5339,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max inf
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
@@ -5348,7 +5348,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -5357,7 +5357,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max inf
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
@@ -5366,7 +5366,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max inf
   in do_math()
          a:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
@@ -5375,7 +5375,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 3.000000, max 3.000000
+    minmax:  min 3.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
@@ -5384,7 +5384,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 3.000000, max 3.000000
+    minmax:  min 3.000000, max inf
   in do_math()
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
@@ -5393,7 +5393,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
@@ -5402,7 +5402,7 @@ testing with INFINITY:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
@@ -5465,7 +5465,7 @@ testing with INFINITY:
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max inf
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
@@ -5474,7 +5474,7 @@ testing with INFINITY:
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
@@ -5493,7 +5493,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 0.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5502,7 +5502,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 0.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -5511,7 +5511,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -0.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5520,7 +5520,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -0.000000
   in do_math()
          a:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5529,7 +5529,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 3.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
@@ -5538,7 +5538,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 3.000000
   in do_math()
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5547,7 +5547,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -3.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
@@ -5556,7 +5556,7 @@ testing with -INFINITY:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -3.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
@@ -5601,7 +5601,7 @@ testing with -INFINITY:
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5610,7 +5610,7 @@ testing with -INFINITY:
          +:  -nan = 0xffffffffffffffff, isnan true, isinf false, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max inf
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5647,7 +5647,7 @@ testing with 69:
          +:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          -:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max 69.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5656,7 +5656,7 @@ testing with 69:
          +:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          -:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max 69.000000
   in do_math()
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -5665,7 +5665,7 @@ testing with 69:
          +:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          -:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max 69.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5674,7 +5674,7 @@ testing with 69:
          +:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          -:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max 69.000000
   in do_math()
          a:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5683,7 +5683,7 @@ testing with 69:
          +:  72.000000 = 0x4052000000000000, isnan false, isinf false, iszero false, signbit false
          -:  -66.000000 = 0xc050800000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 3.000000, max 3.000000
+    minmax:  min 3.000000, max 69.000000
   in do_math()
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
@@ -5692,7 +5692,7 @@ testing with 69:
          +:  72.000000 = 0x4052000000000000, isnan false, isinf false, iszero false, signbit false
          -:  66.000000 = 0x4050800000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 3.000000, max 3.000000
+    minmax:  min 3.000000, max 69.000000
   in do_math()
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5701,7 +5701,7 @@ testing with 69:
          +:  66.000000 = 0x4050800000000000, isnan false, isinf false, iszero false, signbit false
          -:  -72.000000 = 0xc052000000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max 69.000000
   in do_math()
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
@@ -5710,7 +5710,7 @@ testing with 69:
          +:  66.000000 = 0x4050800000000000, isnan false, isinf false, iszero false, signbit false
          -:  72.000000 = 0x4052000000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max 69.000000
   in do_math()
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
@@ -5755,7 +5755,7 @@ testing with 69:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 69.000000, max 69.000000
+    minmax:  min 69.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5764,7 +5764,7 @@ testing with 69:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 69.000000, max 69.000000
+    minmax:  min 69.000000, max inf
   in do_math()
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5773,7 +5773,7 @@ testing with 69:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 69.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5782,7 +5782,7 @@ testing with 69:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 69.000000
   in do_math()
          a:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
          b:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
@@ -5801,7 +5801,7 @@ testing with -69:
          +:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          -:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max 0.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5810,7 +5810,7 @@ testing with -69:
          +:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          -:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max 0.000000
   in do_math()
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -5819,7 +5819,7 @@ testing with -69:
          +:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          -:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max -0.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5828,7 +5828,7 @@ testing with -69:
          +:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          -:  69.000000 = 0x4051400000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max -0.000000
   in do_math()
          a:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5837,7 +5837,7 @@ testing with -69:
          +:  -66.000000 = 0xc050800000000000, isnan false, isinf false, iszero false, signbit true
          -:  72.000000 = 0x4052000000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max 3.000000
   in do_math()
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
@@ -5846,7 +5846,7 @@ testing with -69:
          +:  -66.000000 = 0xc050800000000000, isnan false, isinf false, iszero false, signbit true
          -:  -72.000000 = 0xc052000000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max 3.000000
   in do_math()
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5855,7 +5855,7 @@ testing with -69:
          +:  -72.000000 = 0xc052000000000000, isnan false, isinf false, iszero false, signbit true
          -:  66.000000 = 0x4050800000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max -3.000000
   in do_math()
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
@@ -5864,7 +5864,7 @@ testing with -69:
          +:  -72.000000 = 0xc052000000000000, isnan false, isinf false, iszero false, signbit true
          -:  -66.000000 = 0xc050800000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max -3.000000
   in do_math()
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
@@ -5909,7 +5909,7 @@ testing with -69:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5918,7 +5918,7 @@ testing with -69:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -69.000000, max -69.000000
+    minmax:  min -69.000000, max inf
   in do_math()
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -5927,7 +5927,7 @@ testing with -69:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -69.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5936,7 +5936,7 @@ testing with -69:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -69.000000
   in do_math()
          a:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
          b:  -69.000000 = 0xc051400000000000, isnan false, isinf false, iszero false, signbit true
@@ -5991,7 +5991,7 @@ testing with 0.0:
          +:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          -:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max 3.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
@@ -6000,7 +6000,7 @@ testing with 0.0:
          +:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          -:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max 3.000000
   in do_math()
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
@@ -6009,7 +6009,7 @@ testing with 0.0:
          +:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          -:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max 0.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
@@ -6018,7 +6018,7 @@ testing with 0.0:
          +:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          -:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max 0.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
@@ -6063,7 +6063,7 @@ testing with 0.0:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
@@ -6072,7 +6072,7 @@ testing with 0.0:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min 0.000000, max 0.000000
+    minmax:  min 0.000000, max inf
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -6081,7 +6081,7 @@ testing with 0.0:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 0.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
@@ -6090,7 +6090,7 @@ testing with 0.0:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max 0.000000
   in do_math()
          a:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
          b:  0.000000 = 0, isnan false, isinf false, iszero true, signbit false
@@ -6145,7 +6145,7 @@ testing with -0.0:
          +:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          -:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max 3.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
@@ -6154,7 +6154,7 @@ testing with -0.0:
          +:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
          -:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max 3.000000
   in do_math()
          a:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -6163,7 +6163,7 @@ testing with -0.0:
          +:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          -:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max -0.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
@@ -6172,7 +6172,7 @@ testing with -0.0:
          +:  -3.000000 = 0xc008000000000000, isnan false, isinf false, iszero false, signbit true
          -:  3.000000 = 0x4008000000000000, isnan false, isinf false, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -3.000000, max -3.000000
+    minmax:  min -3.000000, max -0.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  nan = 0x7fffffffffffffff, isnan true, isinf false, iszero false, signbit false
@@ -6217,7 +6217,7 @@ testing with -0.0:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max inf
   in do_math()
          a:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -6226,7 +6226,7 @@ testing with -0.0:
          +:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -0.000000, max -0.000000
+    minmax:  min -0.000000, max inf
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
@@ -6235,7 +6235,7 @@ testing with -0.0:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  inf = 0x7ff0000000000000, isnan false, isinf true, iszero false, signbit false
        cmp:  lt 0 le 0 eq 0 ge 1 gt 1
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -0.000000
   in do_math()
          a:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
@@ -6244,7 +6244,7 @@ testing with -0.0:
          +:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
          -:  -inf = 0xfff0000000000000, isnan false, isinf true, iszero false, signbit true
        cmp:  lt 1 le 1 eq 0 ge 0 gt 0
-    minmax:  min -inf, max -inf
+    minmax:  min -inf, max -0.000000
   in do_math()
          a:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true
          b:  -0.000000 = 0x8000000000000000, isnan false, isinf false, iszero true, signbit true

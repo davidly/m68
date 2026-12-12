@@ -51,7 +51,11 @@ template <typename T> bool my_isnan( T x ) { return ( FP_NAN == fpclassify( x ) 
 // needed because printf using glibc for 32-bit x86 doesn't print nan with sign if negative
 const char * double_string( double d )
 {
-    static char buffer[ 64 ];
+    static char buffers[ 2 ][ 64 ]; // two, because minmax() uses two results in one printf
+    static int next = 0;
+    char * buffer = buffers[ next ];
+    next = !next;
+
     if ( std::isnan( d ) )
     {
         if ( my_signbit( d ) )
@@ -60,7 +64,7 @@ const char * double_string( double d )
             strcpy( buffer, "nan" );
     }
     else
-        snprintf( buffer, sizeof( buffer ), "%lf", d );
+        snprintf( buffer, sizeof( buffers[ 0 ] ), "%lf", d );
     return buffer;
 } //double_string
 
