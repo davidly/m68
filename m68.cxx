@@ -2254,6 +2254,7 @@ static const SyscalltoRV X32ToRiscV[] = // per https://gpages.juszkiewicz.com.pl
     { 148, SYS_fdatasync },
     { 162, SYS_nanosleep },
     { 163, SYS_mremap },
+    { 168, emulator_sys_poll },
     { 174, SYS_sigaction },
     { 175, SYS_rt_sigprocmask },
     { 183, SYS_getcwd },
@@ -2291,6 +2292,7 @@ static const SyscalltoRV X32ToRiscV[] = // per https://gpages.juszkiewicz.com.pl
     { 384, emulator_sys_x32_x64_arch_prctl },
     { 386, SYS_rseq },
     { 403, SYS_clock_gettime64 },
+    { 435, SYS_clone3 },
     { 0x2002, emulator_sys_trace_instructions }, // same value
 };
 
@@ -3052,6 +3054,11 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case SYS_clone3:
         {
+#ifdef X32OS
+            // Let glibc fall back to clone(), which reports unsupported threads.
+            ACCESS_REG( REG_RESULT ) = (REG_TYPE) -38; // Linux ENOSYS
+            break;
+#else
             // glibc's posix_spawn()/system() use clone3 for a fast fork-then-exec
             // spawn. True CLONE_VM/CLONE_THREAD semantics (memory shared with the
             // parent until exec/exit, real thread creation) aren't implemented -
@@ -3086,6 +3093,7 @@ void emulator_invoke_svc( CPUClass & cpu )
 #endif
             update_result_errno( cpu, -1 );
             break;
+#endif // X32OS
         }
         case emulator_sys_pipe:
         case SYS_pipe2:
