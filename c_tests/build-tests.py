@@ -55,8 +55,7 @@ class Builder:
         # The .bat scripts have never linked the IEEE compatibility shims.
         if not self.windows and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
             self.compat_source = [str(ROOT / 'm68_ieee_compat.c')]
-            self.compat_flags = ['-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,'
-                                 '--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
+            self.compat_flags = ['@' + str(ROOT / 'm68_ieee_compat.flags')]
         self.ldflags = ['-Wl,--section-start=.init=0x4000', '-Wl,--gc-sections']
 
     def app_flags(self):

@@ -39,14 +39,14 @@ class ToolchainTests(unittest.TestCase):
         result=self.select()
         self.assertEqual(result[0],'16.2.0')
         self.assertTrue(result[2].endswith('c_tests/m68_ieee_compat.c'))
-        self.assertIn('--wrap=__divdf3',result[3])
+        self.assertTrue(result[3].endswith('c_tests/m68_ieee_compat.flags'))
 
     def test_legacy_fallback_wraps(self):
         shutil.rmtree(self.root/('gcc-16.2.0-'+HOST_SUFFIX))
         result=self.select()
         self.assertEqual(result[0],'8.2.0')
         self.assertTrue(result[2].endswith('c_tests/m68_ieee_compat.c'))
-        self.assertIn('--wrap=__extendsfdf2',result[3])
+        self.assertTrue(result[3].endswith('c_tests/m68_ieee_compat.flags'))
 
     def test_explicit_legacy_and_optout(self):
         result=self.select(M68_GCC_VERSION='8.2.0',M68_IEEE_COMPAT='0')
@@ -56,7 +56,7 @@ class ToolchainTests(unittest.TestCase):
     def test_explicit_prefix_wins(self):
         result=self.select(GCCPATH=str(self.root/('gcc-8.2.0-'+HOST_SUFFIX)))
         self.assertEqual(result[0],'8.2.0')
-        self.assertIn('--wrap=__divdf3',result[3])
+        self.assertTrue(result[3].endswith('c_tests/m68_ieee_compat.flags'))
 
 if __name__ == '__main__':
     unittest.main()

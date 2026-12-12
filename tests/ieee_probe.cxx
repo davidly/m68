@@ -2,7 +2,9 @@
 #include <stdint.h>
 struct Record { uint64_t actual, expected, mask; };
 static_assert(sizeof(Record) == 24, "probe wire format");
-extern "C" { Record results[96]; uint32_t result_bytes; }
+extern "C" { Record results[160]; uint32_t result_bytes; }
+extern "C" double fma(double,double,double);
+extern "C" float fmaf(float,float,float);
 static unsigned count;
 // Keep the probe independent of libc even when a compiler copies constant tables.
 extern "C" void * memcpy(void *to,const void *from,__SIZE_TYPE__ n) {
@@ -82,5 +84,56 @@ extern "C" void probe(){
         doubles[1]=0;
         divcase(0,1,n==1 ? ni : pi);
     }
+    // Faults of GCC 8.2.0, 16.2.0, or both. See c_tests/m68_ieee_compat.c
+    static const uint64_t products[][3]={{UINT64_C(0xbe6e7a506821b489),UINT64_C(0x64e8000000000000),UINT64_C(0xe366dbbc4e194767)},
+        {UINT64_C(0x3d16000000000000),UINT64_C(0xfe3b50826ad95de4),UINT64_C(0xfb62c759a975708d)},
+        {UINT64_C(0x8380000000000000),UINT64_C(0x00cf000000000000),UINT64_C(0x8000000000000000)},
+        {UINT64_C(0x7ff0000000000000),UINT64_C(0x7ff8000000000000),UINT64_C(0x7ff8000000000000)},
+        {UINT64_C(0x7fefffffffffffff),UINT64_C(0x4000000000000000),UINT64_C(0x7ff0000000000000)},
+        {UINT64_C(0x0000000000000003),UINT64_C(0x3fe0000000000000),UINT64_C(0x0000000000000002)},
+        {UINT64_C(0x7ff0000000000000),UINT64_C(0x0000000000000000),UINT64_C(0x7ff8000000000000)}};
+    static const uint64_t ratios[][3]={{UINT64_C(0xc1f0000000000000),UINT64_C(0x3c3ffffffffffffb),UINT64_C(0xc5a0000000000003)},
+        {UINT64_C(0x2e80000000000007),UINT64_C(0x3fcffffffffffff9),UINT64_C(0x2ea000000000000b)},
+        {UINT64_C(0x0000000000000003),UINT64_C(0x4000000000000000),UINT64_C(0x0000000000000002)},
+        {UINT64_C(0x7fe0000000000000),UINT64_C(0x3fb0000000000000),UINT64_C(0x7ff0000000000000)}};
+    static const uint64_t double_sums[][3]={{UINT64_C(0x8000000000000003),UINT64_C(0x0000000000000000),UINT64_C(0x8000000000000003)},
+        {UINT64_C(0x0000000000000000),UINT64_C(0x8000000000000001),UINT64_C(0x8000000000000001)},
+        {UINT64_C(0x8000000000000000),UINT64_C(0x8000000000000000),UINT64_C(0x8000000000000000)},
+        {UINT64_C(0x3ff0000000000000),UINT64_C(0xbff0000000000000),UINT64_C(0x0000000000000000)}};
+    static const uint32_t float_products[][3]={{0xbf8de057U,0x03c00000U,0x83d4d082U},{0xb17ffffeU,0x4cc00000U,0xbebffffeU},{0x0e000000U,0x80680000U,0x80000000U},{0x7f7fffffU,0x40000000U,0x7f800000U},{0x00000003U,0x3f000000U,0x00000002U}};
+    static const uint32_t float_ratios[][3]={{0x00000003U,0x40000000U,0x00000002U},{0x3f800000U,0x40400000U,0x3eaaaaabU}};
+    static const uint32_t float_sums[][3]={{0xbf800005U,0x3f800005U,0x00000000U},{0xfc480000U,0xff7ffff8U,0xff800000U},{0x7f7c76afU,0x7c7ffffbU,0x7f800000U},{0x3f800000U,0xbf800000U,0x00000000U}};
+    #define CHECK_DOUBLE(table,op) for(unsigned n=0;n<sizeof(table)/sizeof(table[0]);++n) { \
+        doubles[0]=table[n][0];doubles[1]=table[n][1]; \
+        results[count++]={bits(d(doubles[0]) op d(doubles[1])),table[n][2],table[n][2]==0x7ff8000000000000ULL ? table[n][2] : UINT64_MAX}; }
+    #define CHECK_FLOAT(table,op) for(unsigned n=0;n<sizeof(table)/sizeof(table[0]);++n) { \
+        floats[0]=table[n][0];floats[1]=table[n][1]; \
+        float value=f(floats[0]) op f(floats[1]);uint32_t actual;__builtin_memcpy(&actual,&value,4); \
+        results[count++]={actual,table[n][2],UINT32_MAX}; }
+    CHECK_DOUBLE(products,*)
+    CHECK_DOUBLE(ratios,/)
+    CHECK_DOUBLE(double_sums,+)
+    CHECK_FLOAT(float_products,*)
+    CHECK_FLOAT(float_ratios,/)
+    CHECK_FLOAT(float_sums,+)
+    // Only != is true for a NaN. Operands are read again each time so that each comparison is made separately.
+    for(unsigned n=0;n<4;++n) {
+        doubles[0]=n==1 ? 0x7de0000000000000ULL : 0x7ff8000000000000ULL;
+        doubles[1]=n==0 ? 0x3ff0000000000000ULL : n==3 ? 0xfff8000000000000ULL : 0x7ff8000000000000ULL;
+        #define LEFT d(doubles[0])
+        #define RIGHT d(doubles[1])
+        uint32_t flags=(LEFT<RIGHT)|(LEFT<=RIGHT)<<1;
+        flags|=(LEFT==RIGHT)<<2;
+        flags|=(LEFT>RIGHT)<<3;
+        flags|=(LEFT>=RIGHT)<<4;
+        flags|=(LEFT!=RIGHT)<<5;
+        results[count++]={flags,0x20,UINT32_MAX};
+    }
+    // 2^-54 remains when the product is exact, and 0 when it's rounded first. A tie plus a tiny value isn't a tie.
+    doubles[0]=0x3ff0000002000000ULL;doubles[1]=0xbff0000004000000ULL;
+    results[count++]={bits(fma(d(doubles[0]),d(doubles[0]),d(doubles[1]))),0x3c90000000000000ULL,UINT64_MAX};
+    floats[0]=0x3f800800U;floats[1]=0x0da24260U;
+    float fused=fmaf(f(floats[0]),f(floats[0]),f(floats[1]));uint32_t fused_bits;__builtin_memcpy(&fused_bits,&fused,4);
+    results[count++]={fused_bits,0x3f801001U,UINT32_MAX};
     result_bytes=count*sizeof(Record);
 }

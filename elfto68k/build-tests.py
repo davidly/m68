@@ -85,7 +85,7 @@ def compile_command(app, opt, toolchain, runtime=None):
                '-Wl,--gc-sections']
     if uses_compat(toolchain):
         command += [str(runtime['compat']),
-                    '-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
+                    '@' + str(ROOT.parent / 'c_tests/m68_ieee_compat.flags')]
     return command
 
 

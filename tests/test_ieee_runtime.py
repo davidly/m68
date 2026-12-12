@@ -36,12 +36,12 @@ class IEEERuntimeTests(unittest.TestCase):
             run([str(tool)+'g++', '-O2', '-mcpu=68000', '-ffreestanding', '-fno-exceptions', '-fno-rtti',
                  '-x', 'c++', '-c', ROOT/'c_tests/m68_ieee_compat.c', '-o', work/'compat.o'])
             objects=[work/'start.o', work/'probe.o', work/'compat.o']
-            flags=['-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']
+            flags=['@'+str(ROOT/'c_tests/m68_ieee_compat.flags')]
             run([str(tool)+'g++', '-mcpu=68000', '-nostdlib', '-Wl,-e,_start,-Ttext=0x10000',
                  *flags, *objects, '-lgcc', '-o', work/'probe.elf'])
             actual=run([ROOT/'m68', work/'probe.elf', 'emulator'])
             self.assertEqual(len(actual)%24, 0)
-            self.assertGreaterEqual(len(actual)//24, 93)
+            self.assertGreaterEqual(len(actual)//24, 125)
             for n in range(0,len(actual),24):
                 value,expected,mask=struct.unpack('>QQQ',actual[n:n+24])
                 self.assertEqual(value&mask,expected&mask,

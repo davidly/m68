@@ -467,13 +467,12 @@ the installed compiler and its source checksum manifest are retained.
 Bash build scripts prefer installed GCC 16.2.0, with GCC 8.2.0 as a fallback.
 An explicit version argument, `M68_GCC_VERSION`, or `GCCPATH` selects another
 installation. The existing Linux and CP/M CRTs work with GCC 16.2.0 unchanged.
-Old libgcc versions mishandle infinity signs in single-precision addition/
-subtraction and division, and infinity/NaN conversions between float and double.
-GCC 8.2.0 also narrows doubles that are too large for a float to garbage, and GCC
-16.2.0 returns a NaN when dividing some doubles by zero. The scripts automatically
-link `c_tests/m68_ieee_compat.c` with GNU ld wrappers for those helpers; other
-finite arithmetic still uses libgcc. `M68_IEEE_COMPAT=0` disables the compatibility
-shim. The .bat scripts don't link it. Run `python3 -m unittest discover -s tests` for the
+The libgcc and newlib in both GCC 8.2.0 and 16.2.0 have floating-point faults: some
+products and quotients are rounded the wrong way, some comparisons with NaNs are
+true, `fma()` isn't fused, and some infinities, NaNs, and signs of zeroes are wrong.
+The scripts link `c_tests/m68_ieee_compat.c`, which corrects them and describes which
+versions have each fault, using the GNU ld options in `c_tests/m68_ieee_compat.flags`.
+`M68_IEEE_COMPAT=0` disables it. The .bat scripts don't link it. Run `python3 -m unittest discover -s tests` for the
 runtime regressions; install `qemu-user` for an independent execution cross-check.
 `M68_MODERN_GCC` and `M68_LEGACY_GCC` can select test compiler prefixes.
 
