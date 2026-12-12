@@ -69,7 +69,7 @@ def compile_flags(app, opt, toolchain):
 
 
 def uses_compat(toolchain):
-    return int(toolchain['version'].split('.')[0]) < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0'
+    return os.environ.get('M68_IEEE_COMPAT', '1') != '0'
 
 
 def compile_command(app, opt, toolchain, runtime=None):

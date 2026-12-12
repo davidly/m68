@@ -67,5 +67,20 @@ extern "C" void probe(){
         results[count++]={u,sums[n],UINT32_MAX};
         results[count++]={v,differences[n],(n==1||n==3)?UINT32_C(0x7fc00000):UINT32_MAX};
     }
+    // Narrowing that overflows, rounds, or is tiny, and dividing by zero
+    static const uint64_t wide[]={0xfd30000000000003ULL,0x7d1073450afed575ULL,0x47efffffefffffffULL,0x47effffff0000000ULL,
+        0x3ff0000010000000ULL,0x3ff0000030000000ULL,0x3690000000000001ULL,0xb690000000000000ULL,0x380fffffffffffffULL,0x36a8000000000000ULL};
+    static const uint32_t narrow[]={0xff800000U,0x7f800000U,0x7f7fffffU,0x7f800000U,0x3f800000U,0x3f800002U,1,0x80000000U,0x00800000U,2};
+    for(unsigned n=0;n<10;++n) {
+        doubles[0]=wide[n];
+        float value=(float)d(doubles[0]);uint32_t actual;__builtin_memcpy(&actual,&value,4);
+        results[count++]={actual,narrow[n],UINT32_MAX};
+    }
+    static const uint64_t numerator[]={0x7de11c5ce753a9e3ULL,0xfde11c5ce753a9e3ULL,0x7fefffffffffffffULL,0x0000000000000001ULL};
+    for(unsigned n=0;n<4;++n) {
+        doubles[0]=numerator[n];
+        doubles[1]=0;
+        divcase(0,1,n==1 ? ni : pi);
+    }
     result_bytes=count*sizeof(Record);
 }

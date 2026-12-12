@@ -38,7 +38,8 @@ class ToolchainTests(unittest.TestCase):
     def test_prefers_modern(self):
         result=self.select()
         self.assertEqual(result[0],'16.2.0')
-        self.assertEqual(result[2:4],['',''])
+        self.assertTrue(result[2].endswith('c_tests/m68_ieee_compat.c'))
+        self.assertIn('--wrap=__divdf3',result[3])
 
     def test_legacy_fallback_wraps(self):
         shutil.rmtree(self.root/('gcc-16.2.0-'+HOST_SUFFIX))

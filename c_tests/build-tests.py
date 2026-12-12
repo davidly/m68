@@ -53,7 +53,7 @@ class Builder:
         self.app_defines = ['-DNDEBUG'] if self.windows and version != '16.2.0' else []
         self.compat_source, self.compat_flags = [], []
         # The .bat scripts have never linked the IEEE compatibility shims.
-        if not self.windows and int(version.split('.')[0]) < 14 and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
+        if not self.windows and os.environ.get('M68_IEEE_COMPAT', '1') != '0':
             self.compat_source = [str(ROOT / 'm68_ieee_compat.c')]
             self.compat_flags = ['-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,'
                                  '--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3']

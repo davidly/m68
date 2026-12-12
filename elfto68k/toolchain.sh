@@ -45,7 +45,7 @@ gccver=$("$gcccmd" -dumpfullversion -dumpversion)
 gccinclude=$("$gcccmd" -print-file-name=include)
 gcc_compat_source=()
 gcc_compat_flags=()
-if [ "${gccver%%.*}" -lt 14 ] && [ "${M68_IEEE_COMPAT:-1}" != 0 ]; then
+if [ "${M68_IEEE_COMPAT:-1}" != 0 ]; then
     gcc_compat_source=("$_m68_tc_root/c_tests/m68_ieee_compat.c")
     gcc_compat_flags=(-Wl,--wrap=__divdf3,--wrap=__extendsfdf2,--wrap=__divsf3,--wrap=__truncdfsf2,--wrap=__addsf3,--wrap=__subsf3)
 fi
