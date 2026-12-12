@@ -290,7 +290,14 @@
           "segments": [
             {
               "kind": "legacy",
-              "folders": "cpm mtpascal cb68 cpmcv11 cpmcv12 svspas svsfor forth83",
+              "folders": "cpm",
+              "phase": 2,
+              "serial": false,
+              "priority": 90
+            },
+            {
+              "kind": "legacy",
+              "folders": "mtpascal cb68 cpmcv11 cpmcv12 svspas svsfor forth83",
               "phase": 2,
               "serial": false
             }

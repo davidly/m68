@@ -167,6 +167,7 @@ class Elfto68kBuildTests(unittest.TestCase):
         link = next(c for c in self.commands if 'ttypes.elf' in c and '-static' in c)
         self.assertIn('-finline-small-functions', link)
         self.assertIn('-ftree-vrp', link)
+        self.assertIn('-fno-tree-fre', link)
 
     def test_ttypes_compiles_faster_only_at_the_default_level(self):
         tc = {'version': '16.2.0', 'include': 'i', 'prefix': self.prefix, 'host': 'linux'}

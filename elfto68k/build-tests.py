@@ -60,6 +60,13 @@ def compile_flags(app, opt, toolchain):
             # GCC 8.2 xfgnulib's out-of-line LDBL_MIN conversion is broken. Like -O2, but in less
             # time, these two do that conversion and signed overflow at compile time.
             optimize += ['-finline-small-functions', '-ftree-vrp']
+            # These skip or limit slow passes that don't affect the results. They cut the compile by
+            # about a third. No one pass dominates; each flag saves a little.
+            optimize += ['-fno-tree-fre', '-fno-tree-pre', '-fno-tree-dominator-opts',
+                         '-fno-tree-loop-optimize', '-fno-tree-dse', '-fno-tree-ter', '-fno-tree-sra',
+                         '-fno-tree-pta', '-fno-dse', '-fno-forward-propagate', '-fno-if-conversion',
+                         '-fno-split-wide-types', '-fno-move-loop-invariants',
+                         '-fira-algorithm=priority', '-fira-region=one']
         elif version == '16.2.0':
             optimize = ['-O0']
     flags = ['-mcpu=68000', '-x', 'c++', '-fno-use-cxa-atexit', *optimize,

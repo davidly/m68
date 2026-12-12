@@ -230,7 +230,7 @@ Build the C/C++ tests at all five optimization levels with:
 M68_GCC_VERSION=8.2.0 bash c_tests/mall.sh
 ```
 
-Use `bash c_tests/mall.sh 2 8.2.0` to build a single level. `elfto68k` builds and tests CP/M guests separately. Its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. The converted suite defaults to `-O1` (also in `runall.bat`) to reduce build time. With GCC 8.2.0, `ttypes` retains `-O2` because the compiler's `xfgnulib` mishandles conversion of `LDBL_MIN` to `double` in out-of-line long-double comparisons at `-O1`. Inlining at `-O2` avoids that path. An explicit optimization argument still selects the suite level, subject to this `-O1` exception.
+Use `bash c_tests/mall.sh 2 8.2.0` to build a single level. `elfto68k` builds and tests CP/M guests separately. Its `runall.sh` accepts `normal` or `nested`, followed by the optimization level and GCC version. The converted suite defaults to `-O1` (also in `runall.bat`) to reduce build time. With GCC 8.2.0, `ttypes` adds `-finline-small-functions -ftree-vrp` because the compiler's `xfgnulib` mishandles conversion of `LDBL_MIN` to `double` in out-of-line long-double comparisons at plain `-O1`. Inlining avoids that path. It also turns off or limits several slow optimization passes that don't change the results, so it compiles faster. With GCC 16.2.0, `ttypes` uses `-O0`. An explicit optimization argument still selects the suite level, subject to these `-O1` exceptions.
 
 
 ## Parallel regression tests
@@ -342,6 +342,7 @@ can overlap the other suites. All output groups share one worker queue;
 The audited `start_first_suites` policy moves these build suites ahead of the
 main tests, with `elfto68k` first. This also lets directory scans see their
 completed filesystem state. `elfto68k` has the highest scheduling priority.
+`legacy/cpm` is next because it's slow and the BASIC code generation tests wait for it.
 Priorities apply only to independent jobs: shared-file ordering and explicit
 barriers remain enforced. Transcript and report ordering stay unchanged.
 `--list` displays priorities. `elfto68k` runs each test as soon as it's compiled,
