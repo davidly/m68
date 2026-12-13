@@ -115,7 +115,10 @@ sys.exit(37 if image=='HIDAVE.68K' else 0)
                          inherited + ' ' + subprocess.list2cmdline(args))
 
     def test_windows_converter_uses_batch_call_with_separate_path_argument(self):
-        with mock.patch.object(os, 'name', 'nt'), mock.patch.object(subprocess, 'run') as run:
+        with mock.patch.object(os, 'name', 'nt'), \
+                mock.patch.object(self.runner.shutil, 'which', return_value=None), \
+                mock.patch.object(self.runner, 'find_vcvarsall', return_value=None), \
+                mock.patch.object(subprocess, 'run') as run:
             self.runner.build_converter(mock.sentinel.log)
         command = run.call_args[0][0]
         self.assertEqual(command[-4:], ['/d', '/c', 'call', str(self.folder / 'm.bat')])
