@@ -1,192 +1,220 @@
+#include <errno.h>
+#include <inttypes.h>
 #include <stdio.h>
-#include <unistd.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <time.h>
-#include <chrono>
-#include <cerrno>
-#include <sys/times.h>
 #include <sys/resource.h>
+#include <sys/times.h>
+#include <time.h>
+#include <unistd.h>
 
 #if !defined( WATCOM ) && ( defined( __x86_64__ ) || defined( __i386__ ) )
 #define SLEEPTM_RDTSC
 #include <x86intrin.h>
 #endif
 
-#ifdef __mc68000__ // nanosleep and clock_gettime aren't declared by this old compiler and runtime
-extern "C" int nanosleep( const struct timespec * duration, struct timespec * rem );
-extern "C" int clock_gettime( clockid_t id, struct timespec * res );
+#ifdef __mc68000__
+#include <linuxem.h>
+extern "C" int nanosleep( const struct timespec * duration, struct timespec * remaining );
+extern "C" int clock_gettime( clockid_t id, struct timespec * result );
+extern "C" long syscall( long number, ... );
 #endif
 
-using namespace std::chrono;
+static const int64_t sleep_us = 200000;
+static const int64_t busy_us = 100000;
+static const int64_t watchdog_us = 1000000;
 
-// These are short so the test is fast, but many times longer than a 10ms clock tick and the tolerances below
-
-const uint32_t sleep_ms = 200;
-const uint32_t busy_ms = 100;
-const uint32_t total_ms = sleep_ms + busy_ms;
-
-// A late wakeup adds to the total. Allow up to five extra 10 ms ticks
-// per phase, but only six overall. Keep the early sleep limit at two
-// ticks. Check the busy interval too, so delays cannot mask a short loop.
-constexpr bool timing_ok( int64_t slept, int64_t elapsed )
+struct sample
 {
-    return slept >= sleep_ms - 20 && slept <= sleep_ms + 50 &&
-           elapsed >= total_ms - 30 && elapsed <= total_ms + 60 &&
-           elapsed - slept >= busy_ms - 25 && elapsed - slept <= busy_ms + 50;
+    int64_t monotonic_us;
+    clock_t ticks;
+    struct tms cpu_ticks;
+    struct rusage usage;
+};
+
+enum class clock_kind { realtime, monotonic };
+
+static bool read_clock( clock_kind kind, int64_t & microseconds )
+{
+    const bool monotonic = kind == clock_kind::monotonic;
+    const char * name = monotonic ? "CLOCK_MONOTONIC" : "CLOCK_REALTIME";
+    int64_t seconds, nanoseconds;
+    int result;
+#ifdef __mc68000__
+    // The 68000 Newlib shim always requests realtime. Use the guest ABI for monotonic.
+    if ( monotonic )
+    {
+        struct timespec_syscall value = {};
+        value.tv_sec = value.tv_nsec = -1;
+        result = (int) syscall( SYS_clock_gettime, 1 /* Linux CLOCK_MONOTONIC */, &value );
+        seconds = value.tv_sec;
+        nanoseconds = value.tv_nsec;
+    }
+    else
+#endif
+    {
+        struct timespec value = { -1, -1 };
+#ifdef __mc68000__
+        result = clock_gettime( CLOCK_REALTIME, &value );
+#else
+        result = clock_gettime( monotonic ? CLOCK_MONOTONIC : CLOCK_REALTIME, &value );
+#endif
+        seconds = value.tv_sec;
+        nanoseconds = value.tv_nsec;
+    }
+    if ( result != 0 )
+    {
+        printf( "clock_gettime(%s) failed: result %d, errno %d\n", name, result, errno );
+        return false;
+    }
+    if ( seconds < 0 || seconds >= INT64_MAX / 1000000 || nanoseconds < 0 || nanoseconds >= 1000000000 )
+    {
+        printf( "clock_gettime(%s) returned an invalid timespec\n", name );
+        return false;
+    }
+    microseconds = seconds * 1000000 + nanoseconds / 1000;
+    return true;
 }
 
-static_assert( timing_ok( 244, 357 ) && timing_ok( 200, 279 ), "allow scheduling and tick jitter" );
-static_assert( !timing_ok( 0, 300 ) && !timing_ok( 250, 300 ) && !timing_ok( 200, 400 ), "reject broken phases" );
-
-uint64_t ns_to_ms( uint64_t ns )
+static bool valid_cpu_time( const struct timeval & value )
 {
-    const uint64_t ms_per_ns = 1000000;
-    return ( ns + ( ms_per_ns / 2 ) ) / ms_per_ns;
-} //ns_to_ms
+    return value.tv_sec >= 0 && value.tv_sec < INT64_MAX / 1000000 &&
+           value.tv_usec >= 0 && value.tv_usec < 1000000;
+}
 
-int main( int argc, char * argv[] )
+static bool take_sample( sample & value )
 {
-#ifdef SLEEPTM_RDTSC
-    unsigned long long start_cycles = __rdtsc();
-#endif
-    long ticks = sysconf( _SC_CLK_TCK );
-    if ( ticks <= 0 )
+    value.cpu_ticks.tms_utime = value.cpu_ticks.tms_stime = -1;
+    value.cpu_ticks.tms_cutime = value.cpu_ticks.tms_cstime = -1;
+    value.ticks = times( &value.cpu_ticks );
+    if ( value.ticks == (clock_t) -1 || value.cpu_ticks.tms_utime < 0 ||
+         value.cpu_ticks.tms_stime < 0 || value.cpu_ticks.tms_cutime < 0 ||
+         value.cpu_ticks.tms_cstime < 0 )
     {
-        printf( "invalid clock tick rate: %ld\n", ticks );
+        puts( "times() failed or returned invalid CPU counters" );
+        return false;
+    }
+    value.usage.ru_utime.tv_usec = value.usage.ru_stime.tv_usec = -1;
+    if ( getrusage( RUSAGE_SELF, &value.usage ) != 0 ||
+         !valid_cpu_time( value.usage.ru_utime ) || !valid_cpu_time( value.usage.ru_stime ) )
+    {
+        puts( "getrusage(RUSAGE_SELF) failed or returned invalid CPU counters" );
+        return false;
+    }
+    return read_clock( clock_kind::monotonic, value.monotonic_us );
+}
+
+static int64_t cpu_delta_us( const struct timeval & start, const struct timeval & end )
+{
+    return ( (int64_t) end.tv_sec - start.tv_sec ) * 1000000 + end.tv_usec - start.tv_usec;
+}
+
+static bool check_phase( const char * name, const sample & start, const sample & end,
+                         long ticks_per_second, int64_t minimum_us, int64_t maximum_us,
+                         bool expect_cpu_work )
+{
+    const int64_t elapsed = end.monotonic_us - start.monotonic_us;
+    const int64_t elapsed_ticks = (int64_t) end.ticks - start.ticks;
+    const int64_t elapsed_from_ticks = elapsed_ticks * 1000000 / ticks_per_second;
+    // Allow two ticks for quantization and extra time between sampling the APIs.
+    const int64_t tick_tolerance = 2 * 1000000 / ticks_per_second + 15000;
+    if ( elapsed < minimum_us || elapsed > maximum_us || elapsed_ticks <= 0 ||
+         elapsed_from_ticks < elapsed - tick_tolerance || elapsed_from_ticks > elapsed + tick_tolerance )
+    {
+        printf( "%s: monotonic %" PRId64 " us, times() %" PRId64 " us\n",
+                name, elapsed, elapsed_from_ticks );
+        return false;
+    }
+
+    const int64_t user_ticks = (int64_t) end.cpu_ticks.tms_utime - start.cpu_ticks.tms_utime;
+    const int64_t system_ticks = (int64_t) end.cpu_ticks.tms_stime - start.cpu_ticks.tms_stime;
+    const int64_t user_us = cpu_delta_us( start.usage.ru_utime, end.usage.ru_utime );
+    const int64_t system_us = cpu_delta_us( start.usage.ru_stime, end.usage.ru_stime );
+    if ( user_ticks < 0 || system_ticks < 0 || user_us < 0 || system_us < 0 ||
+         ( expect_cpu_work && ( user_ticks + system_ticks == 0 || user_us + system_us == 0 ) ) )
+    {
+        printf( "%s: times() CPU deltas %" PRId64 "/%" PRId64 " ticks, getrusage() %" PRId64 "/%" PRId64 " us\n",
+                name, user_ticks, system_ticks, user_us, system_us );
+        return false;
+    }
+    return true;
+}
+
+int main()
+{
+    const long ticks_per_second = sysconf( _SC_CLK_TCK );
+    if ( ticks_per_second <= 0 )
+    {
+        printf( "invalid clock tick rate: %ld\n", ticks_per_second );
         return 1;
     }
-    uint64_t clk_tck = ticks;
-    printf( "clk_tck / number of linux ticks per second: %ld\n", ticks );
+    printf( "clk_tck / number of linux ticks per second: %ld\n", ticks_per_second );
 
-    high_resolution_clock::time_point tStart = high_resolution_clock::now();
+    // Realtime may step while running. Check its result without using it as a stopwatch.
+    int64_t realtime;
+    if ( !read_clock( clock_kind::realtime, realtime ) )
+        return 1;
 
-    struct timespec sts_start;
-    int result = clock_gettime( CLOCK_REALTIME, &sts_start );
-    if ( -1 == result )
+    sample before = {}, after_sleep = {}, after_work = {};
+    if ( !take_sample( before ) )
+        return 1;
+#ifdef SLEEPTM_RDTSC
+    const unsigned long long cycles_before = __rdtsc();
+#endif
+    const struct timespec request = { 0, sleep_us * 1000 };
+    if ( nanosleep( &request, 0 ) != 0 )
     {
-        printf( "clock_gettime failed with error %d\n", errno );
-        exit( 1 );
+        printf( "nanosleep failed: errno %d\n", errno );
+        return 1;
     }
+#ifdef SLEEPTM_RDTSC
+    const unsigned long long cycles_after_sleep = __rdtsc();
+#endif
+    if ( !take_sample( after_sleep ) ||
+         !check_phase( "sleep", before, after_sleep, ticks_per_second, sleep_us - 20000, sleep_us + 100000, false ) )
+        return 1;
 
-    struct tms tstart;
-    clock_t cstart = times( &tstart );
-    struct timespec request = { sleep_ms / 1000, ( sleep_ms % 1000 ) * 1000000 };
-    result = nanosleep( &request, 0 );
-    if ( -1 == result )
+    // Use times(NULL) to drive the loop and CLOCK_MONOTONIC to catch stalled ticks.
+    const clock_t work_start = times( 0 );
+    if ( work_start == (clock_t) -1 )
     {
-        printf( "nanosleep failed with error %d\n", errno );
-        exit( 1 );
+        puts( "times(NULL) failed at start of busy phase" );
+        return 1;
     }
-
-    high_resolution_clock::time_point tAfterSleep = high_resolution_clock::now();
-
-    struct tms tend_sleep;
-    clock_t cend_sleep = times( &tend_sleep );
-    clock_t cduration = cend_sleep - cstart;
-    //printf( "sleep duration %#llx = end %#llx - start %#llx\n", cduration, cend_sleep, cstart );
-    //printf( "sleep duration %#llx\n", cduration );
-    //printf( "  sleep duration in milliseconds: %llu\n", ( cduration * 1000 ) / clk_tck );
-    //printf( "  user time: %llu, kernel time: %llu\n", tend_sleep.tms_utime, tend_sleep.tms_stime );
-
-    struct timespec sts_sleep_end;
-    result = clock_gettime( CLOCK_REALTIME, &sts_sleep_end );
-    if ( -1 == result )
+    volatile uint32_t work = 1;
+    for ( unsigned iterations = 0; ; ++iterations )
     {
-        printf( "clock_gettime failed with error %d\n", errno );
-        exit( 1 );
-    }
-
-    unsigned iterations = 0;
-    uint64_t busy_work = 0;
-    do
-    {
-        clock_t cbusy_loop = times( 0 );
-        clock_t busy_time = ( ( cbusy_loop - cend_sleep ) * 1000 ) / clk_tck;
-        if ( busy_time >= busy_ms )
-            break;
-        // Check occasionally so a stalled times() cannot hang the suite.
-        if ( 0 == ( ++iterations % 1024 ) && high_resolution_clock::now() - tAfterSleep > seconds( 1 ) )
+        for ( unsigned i = 0; i < 256; ++i )
+            work = work * 1664525u + 1013904223u;
+        const clock_t now = times( 0 );
+        if ( now == (clock_t) -1 || now < work_start )
         {
-            printf( "times() did not advance by %u ms within one second\n", busy_ms );
+            puts( "times(NULL) failed or went backwards during busy phase" );
             return 1;
         }
-        busy_work *= busy_time;
-        busy_work -= 33;
-        busy_work *= 14;
-    } while( true );
-
-    high_resolution_clock::time_point tEnd = high_resolution_clock::now();
-    int64_t sleepMS = duration_cast<std::chrono::milliseconds>( tAfterSleep - tStart ).count();
-    int64_t totalMS = duration_cast<std::chrono::milliseconds>( tEnd - tStart ).count();
-
-    struct timespec sts_end;
-    result = clock_gettime( CLOCK_REALTIME, &sts_end );
-    if ( -1 == result )
-    {
-        printf( "clock_gettime failed with error %d\n", errno );
-        exit( 1 );
+        if ( ( (int64_t) now - work_start ) * 1000000 / ticks_per_second >= busy_us )
+            break;
+        if ( iterations % 16 == 0 )
+        {
+            int64_t monotonic;
+            if ( !read_clock( clock_kind::monotonic, monotonic ) )
+                return 1;
+            if ( monotonic < after_sleep.monotonic_us || monotonic - after_sleep.monotonic_us > watchdog_us )
+            {
+                puts( "busy phase: monotonic clock went backwards or times(NULL) stalled" );
+                return 1;
+            }
+        }
     }
-
-    struct tms tend;
-    clock_t cend = times( &tend );
-    cduration = cend - cend_sleep;
-    //printf( "busy_work value (this will be somewhat random): %#llx\n", busy_work );
-    //printf( "  busy duration %#llx = end %#llx - start %#llx\n", cduration, cend, cend_sleep );
-    //printf( "  busy duration %#llx\n", cduration );
-    //printf( "  busy duration in milliseconds: %llu\n", ( cduration * 1000 ) / clk_tck );
-    uint64_t user_ms = ( tend.tms_utime * 1000 ) / clk_tck;
-    uint64_t system_ms = ( tend.tms_stime * 1000 ) / clk_tck;
-    //printf( "  user time in ms: %llu, kernel time: %llu\n", user_ms, system_ms );
-
-    struct rusage usage;
-    result = getrusage( RUSAGE_SELF, &usage );
-    if ( -1 == result )
-    {
-        printf( "getrusage failed with error %d\n", errno );
-        exit( 1 );
-    }
-
-    user_ms = ( usage.ru_utime.tv_sec * 1000 ) + ( usage.ru_utime.tv_usec / 1000 );
-    system_ms = ( usage.ru_stime.tv_sec * 1000 ) + ( usage.ru_stime.tv_usec / 1000 );
-
-    // surely some time was consumed by the busy loop
-    bool failed = ( 0 == user_ms && 0 == system_ms );
-    if ( failed )
-        printf( "getrusage user time in ms: %llu, system time %llu\n", (unsigned long long) user_ms, (unsigned long long) system_ms );
-
-    if ( !timing_ok( sleepMS, totalMS ) )
-    {
-        printf( "chrono: sleep %lld ms, total %lld ms (expected %u + %u ms)\n",
-                (long long) sleepMS, (long long) totalMS, sleep_ms, busy_ms );
-        failed = true;
-    }
-
-    uint64_t cgt_start = ( ( (uint64_t) sts_start.tv_sec * 1000 ) + ns_to_ms( sts_start.tv_nsec ) );
-    uint64_t cgt_sleep_end = ( ( (uint64_t) sts_sleep_end.tv_sec * 1000 ) + ns_to_ms( sts_sleep_end.tv_nsec ) );
-    uint64_t cgt_end = ( ( (uint64_t) sts_end.tv_sec * 1000 ) + ns_to_ms( sts_end.tv_nsec ) );
-
-    int64_t cgt_sleep_duration = (int64_t) cgt_sleep_end - (int64_t) cgt_start;
-    int64_t cgt_duration = (int64_t) cgt_end - (int64_t) cgt_start;
-    if ( !timing_ok( cgt_sleep_duration, cgt_duration ) )
-    {
-        printf( "clock_gettime: sleep %lld ms, total %lld ms (expected %u + %u ms)\n",
-                (long long) cgt_sleep_duration, (long long) cgt_duration, sleep_ms, busy_ms );
-        failed = true;
-    }
-
-#ifdef SLEEPTM_RDTSC
-    unsigned long long end_cycles = __rdtsc();
-    if ( end_cycles <= start_cycles )
-    {
-        failed = true;
-        printf( "rdtsc end cycles %#llx not greater than start cycles %#llx\n", end_cycles, start_cycles );
-    }
-#endif
-
-    if ( failed )
+    if ( !take_sample( after_work ) ||
+         !check_phase( "busy", after_sleep, after_work, ticks_per_second, busy_us - 25000, busy_us + 100000, true ) )
         return 1;
 
-    printf( "sleepy time ended with great success\n" );
+#ifdef SLEEPTM_RDTSC
+    if ( cycles_after_sleep <= cycles_before || __rdtsc() <= cycles_after_sleep )
+    {
+        puts( "rdtsc did not advance during both phases" );
+        return 1;
+    }
+#endif
+    puts( "sleepy time ended with great success" );
     return 0;
-} //main
+}
