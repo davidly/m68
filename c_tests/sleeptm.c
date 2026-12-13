@@ -20,6 +20,12 @@ extern "C" int clock_gettime( clockid_t id, struct timespec * res );
 
 using namespace std::chrono;
 
+// These are short so the test is fast, but many times longer than a 10ms clock tick and the tolerances below
+
+const uint32_t sleep_ms = 200;
+const uint32_t busy_ms = 100;
+const uint32_t total_ms = sleep_ms + busy_ms;
+
 uint64_t ns_to_ms( uint64_t ns )
 {
     const uint64_t ms_per_ns = 1000000;
@@ -41,13 +47,13 @@ int main( int argc, char * argv[] )
         exit( 1 );
     }
 
-    //printf( "this test should take about 2.5 seconds to complete\n" );
+    //printf( "this test should take about %u milliseconds to complete\n", total_ms );
     uint64_t clk_tck = sysconf( _SC_CLK_TCK );
     printf( "clk_tck / number of linux ticks per second: %llu\n", clk_tck );
 
     struct tms tstart;
     clock_t cstart = times( &tstart );
-    struct timespec request = { 1, 500000000 }; // 1.5 seconds
+    struct timespec request = { sleep_ms / 1000, ( sleep_ms % 1000 ) * 1000000 };
     result = nanosleep( &request, 0 );
     if ( -1 == result )
     {
@@ -78,7 +84,7 @@ int main( int argc, char * argv[] )
     {
         clock_t cbusy_loop = times( 0 );
         clock_t busy_time = ( ( cbusy_loop - cend_sleep ) * 1000 ) / clk_tck;
-        if ( busy_time >= 1000 )
+        if ( busy_time >= busy_ms )
             break;
         busy_work *= busy_time;
         busy_work -= 33;
@@ -125,8 +131,8 @@ int main( int argc, char * argv[] )
 
     // cut precision some slack
 
-    if ( sleepMS < 1480 || sleepMS > 1520 || totalMS < 2480 || totalMS > 2520 )
-        printf( "milliseconds sleeping using chrono (should be ~1500) %llu, milliseconds total (should be ~2500): %llu\n", sleepMS, totalMS );
+    if ( sleepMS < sleep_ms - 20 || sleepMS > sleep_ms + 20 || totalMS < total_ms - 20 || totalMS > total_ms + 20 )
+        printf( "milliseconds sleeping using chrono (should be ~%u) %llu, milliseconds total (should be ~%u): %llu\n", sleep_ms, sleepMS, total_ms, totalMS );
 
     uint64_t cgt_start = ( ( (uint64_t) sts_start.tv_sec * 1000 ) + ns_to_ms( sts_start.tv_nsec ) );
     uint64_t cgt_sleep_end = ( ( (uint64_t) sts_sleep_end.tv_sec * 1000 ) + ns_to_ms( sts_sleep_end.tv_nsec ) );
@@ -135,10 +141,10 @@ int main( int argc, char * argv[] )
     uint32_t cgt_sleep_duration = (uint32_t) ( cgt_sleep_end - cgt_start );
     uint32_t cgt_duration = (uint32_t) ( cgt_end - cgt_start );
 
-    if ( cgt_sleep_duration < 1480 || cgt_sleep_duration > 1530 || cgt_duration < 2480 || cgt_duration > 2540 )
+    if ( cgt_sleep_duration < sleep_ms - 20 || cgt_sleep_duration > sleep_ms + 30 || cgt_duration < total_ms - 20 || cgt_duration > total_ms + 40 )
     {
-        printf( "millisecond sleep duration using clock_gettime (should be about 1500 ms): %lu\n", cgt_sleep_duration );
-        printf( "millisecond duration using clock_gettime (should be about 2500 ms): %lu\n", cgt_duration );
+        printf( "millisecond sleep duration using clock_gettime (should be about %u ms): %lu\n", sleep_ms, cgt_sleep_duration );
+        printf( "millisecond duration using clock_gettime (should be about %u ms): %lu\n", total_ms, cgt_duration );
     }
 
 #ifdef SLEEPTM_RDTSC
