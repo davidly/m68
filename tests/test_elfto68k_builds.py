@@ -209,7 +209,7 @@ class Elfto68kBuildTests(unittest.TestCase):
             command = self.builder.compile_command('ttypes', '1', tc)
         self.assertIn('-DWIN_GCC_HANG', command)
         self.assertIn('-fexceptions', command)
-        self.assertTrue(any(item.endswith('c_tests/m68_ieee_compat.flags') for item in command))
+        self.assertTrue(any(item.replace(os.sep, '/').endswith('c_tests/m68_ieee_compat.flags') for item in command))
         m68 = self.builder.compile_command('m68', '1', tc)
         self.assertIn('-DNDEBUG', m68)
         self.assertNotIn('-fexceptions', m68)
