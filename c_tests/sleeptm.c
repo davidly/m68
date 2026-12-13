@@ -26,6 +26,19 @@ const uint32_t sleep_ms = 200;
 const uint32_t busy_ms = 100;
 const uint32_t total_ms = sleep_ms + busy_ms;
 
+// A late wakeup adds to the total. Allow up to five extra 10 ms ticks
+// per phase, but only six overall. Keep the early sleep limit at two
+// ticks. Check the busy interval too, so delays cannot mask a short loop.
+constexpr bool timing_ok( int64_t slept, int64_t elapsed )
+{
+    return slept >= sleep_ms - 20 && slept <= sleep_ms + 50 &&
+           elapsed >= total_ms - 30 && elapsed <= total_ms + 60 &&
+           elapsed - slept >= busy_ms - 25 && elapsed - slept <= busy_ms + 50;
+}
+
+static_assert( timing_ok( 244, 357 ) && timing_ok( 200, 279 ), "allow scheduling and tick jitter" );
+static_assert( !timing_ok( 0, 300 ) && !timing_ok( 250, 300 ) && !timing_ok( 200, 400 ), "reject broken phases" );
+
 uint64_t ns_to_ms( uint64_t ns )
 {
     const uint64_t ms_per_ns = 1000000;
@@ -37,6 +50,15 @@ int main( int argc, char * argv[] )
 #ifdef SLEEPTM_RDTSC
     unsigned long long start_cycles = __rdtsc();
 #endif
+    long ticks = sysconf( _SC_CLK_TCK );
+    if ( ticks <= 0 )
+    {
+        printf( "invalid clock tick rate: %ld\n", ticks );
+        return 1;
+    }
+    uint64_t clk_tck = ticks;
+    printf( "clk_tck / number of linux ticks per second: %ld\n", ticks );
+
     high_resolution_clock::time_point tStart = high_resolution_clock::now();
 
     struct timespec sts_start;
@@ -46,10 +68,6 @@ int main( int argc, char * argv[] )
         printf( "clock_gettime failed with error %d\n", errno );
         exit( 1 );
     }
-
-    //printf( "this test should take about %u milliseconds to complete\n", total_ms );
-    uint64_t clk_tck = sysconf( _SC_CLK_TCK );
-    printf( "clk_tck / number of linux ticks per second: %llu\n", clk_tck );
 
     struct tms tstart;
     clock_t cstart = times( &tstart );
@@ -79,6 +97,7 @@ int main( int argc, char * argv[] )
         exit( 1 );
     }
 
+    unsigned iterations = 0;
     uint64_t busy_work = 0;
     do
     {
@@ -86,10 +105,28 @@ int main( int argc, char * argv[] )
         clock_t busy_time = ( ( cbusy_loop - cend_sleep ) * 1000 ) / clk_tck;
         if ( busy_time >= busy_ms )
             break;
+        // Check occasionally so a stalled times() cannot hang the suite.
+        if ( 0 == ( ++iterations % 1024 ) && high_resolution_clock::now() - tAfterSleep > seconds( 1 ) )
+        {
+            printf( "times() did not advance by %u ms within one second\n", busy_ms );
+            return 1;
+        }
         busy_work *= busy_time;
         busy_work -= 33;
         busy_work *= 14;
     } while( true );
+
+    high_resolution_clock::time_point tEnd = high_resolution_clock::now();
+    int64_t sleepMS = duration_cast<std::chrono::milliseconds>( tAfterSleep - tStart ).count();
+    int64_t totalMS = duration_cast<std::chrono::milliseconds>( tEnd - tStart ).count();
+
+    struct timespec sts_end;
+    result = clock_gettime( CLOCK_REALTIME, &sts_end );
+    if ( -1 == result )
+    {
+        printf( "clock_gettime failed with error %d\n", errno );
+        exit( 1 );
+    }
 
     struct tms tend;
     clock_t cend = times( &tend );
@@ -114,44 +151,41 @@ int main( int argc, char * argv[] )
     system_ms = ( usage.ru_stime.tv_sec * 1000 ) + ( usage.ru_stime.tv_usec / 1000 );
 
     // surely some time was consumed by the busy loop
-    if ( 0 == user_ms && 0 == system_ms )
-        printf( "getrusage user time in ms: %llu, system time %llu\n", user_ms, system_ms );
+    bool failed = ( 0 == user_ms && 0 == system_ms );
+    if ( failed )
+        printf( "getrusage user time in ms: %llu, system time %llu\n", (unsigned long long) user_ms, (unsigned long long) system_ms );
 
-    high_resolution_clock::time_point tEnd = high_resolution_clock::now();
-    int64_t sleepMS = duration_cast<std::chrono::milliseconds>( tAfterSleep - tStart ).count();
-    int64_t totalMS = duration_cast<std::chrono::milliseconds>( tEnd - tStart ).count();
-
-    struct timespec sts_end;
-    result = clock_gettime( CLOCK_REALTIME, &sts_end );
-    if ( -1 == result )
+    if ( !timing_ok( sleepMS, totalMS ) )
     {
-        printf( "clock_gettime failed with error %d\n", errno );
-        exit( 1 );
+        printf( "chrono: sleep %lld ms, total %lld ms (expected %u + %u ms)\n",
+                (long long) sleepMS, (long long) totalMS, sleep_ms, busy_ms );
+        failed = true;
     }
-
-    // cut precision some slack
-
-    if ( sleepMS < sleep_ms - 20 || sleepMS > sleep_ms + 20 || totalMS < total_ms - 20 || totalMS > total_ms + 20 )
-        printf( "milliseconds sleeping using chrono (should be ~%u) %llu, milliseconds total (should be ~%u): %llu\n", sleep_ms, sleepMS, total_ms, totalMS );
 
     uint64_t cgt_start = ( ( (uint64_t) sts_start.tv_sec * 1000 ) + ns_to_ms( sts_start.tv_nsec ) );
     uint64_t cgt_sleep_end = ( ( (uint64_t) sts_sleep_end.tv_sec * 1000 ) + ns_to_ms( sts_sleep_end.tv_nsec ) );
     uint64_t cgt_end = ( ( (uint64_t) sts_end.tv_sec * 1000 ) + ns_to_ms( sts_end.tv_nsec ) );
 
-    uint32_t cgt_sleep_duration = (uint32_t) ( cgt_sleep_end - cgt_start );
-    uint32_t cgt_duration = (uint32_t) ( cgt_end - cgt_start );
-
-    if ( cgt_sleep_duration < sleep_ms - 20 || cgt_sleep_duration > sleep_ms + 30 || cgt_duration < total_ms - 20 || cgt_duration > total_ms + 40 )
+    int64_t cgt_sleep_duration = (int64_t) cgt_sleep_end - (int64_t) cgt_start;
+    int64_t cgt_duration = (int64_t) cgt_end - (int64_t) cgt_start;
+    if ( !timing_ok( cgt_sleep_duration, cgt_duration ) )
     {
-        printf( "millisecond sleep duration using clock_gettime (should be about %u ms): %lu\n", sleep_ms, cgt_sleep_duration );
-        printf( "millisecond duration using clock_gettime (should be about %u ms): %lu\n", total_ms, cgt_duration );
+        printf( "clock_gettime: sleep %lld ms, total %lld ms (expected %u + %u ms)\n",
+                (long long) cgt_sleep_duration, (long long) cgt_duration, sleep_ms, busy_ms );
+        failed = true;
     }
 
 #ifdef SLEEPTM_RDTSC
     unsigned long long end_cycles = __rdtsc();
     if ( end_cycles <= start_cycles )
+    {
+        failed = true;
         printf( "rdtsc end cycles %#llx not greater than start cycles %#llx\n", end_cycles, start_cycles );
+    }
 #endif
+
+    if ( failed )
+        return 1;
 
     printf( "sleepy time ended with great success\n" );
     return 0;
