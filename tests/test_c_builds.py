@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import runpy
 import tempfile
 import threading
@@ -7,6 +8,24 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
+
+
+class WindowsLinkTests(unittest.TestCase):
+    def test_ieee_wrappers_default_and_opt_out(self):
+        root = Path(__file__).resolve().parents[1] / 'c_tests'
+        builder = runpy.run_path(str(root / 'build-tests.py'))['Builder']
+        for version in ('8.2.0', '16.2.0'):
+            tc = dict(host='windows', version=version, prefix=root, include='inc', gcc='gcc')
+            for enabled in (True, False):
+                with self.subTest(version=version, enabled=enabled), patch.dict(os.environ):
+                    if enabled:
+                        os.environ.pop('M68_IEEE_COMPAT', None)
+                    else:
+                        os.environ['M68_IEEE_COMPAT'] = '0'
+                    build = builder(tc, '2', '3', root)
+                    cmd = build.link(build.app_flags(), ['nantst.c'], ['newlib.o'], 'nantst.elf')
+                    self.assertEqual(str(root / 'm68_ieee_compat.c') in cmd, enabled)
+                    self.assertEqual('@' + str(root / 'm68_ieee_compat.flags') in cmd, enabled)
 
 
 class BuildScheduleTests(unittest.TestCase):

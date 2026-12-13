@@ -33,7 +33,8 @@ rem build the assembly portion with _start and syscalls
 %gccpath%\bin\m68k-elf-as -mcpu=68000 startcpm.s -o startcpm.o
 
 rem actually build the app
-%gcc% %defines% %includes% %gccflags% ..\m68.cxx ..\m68000.cxx nlcpm.c -l:startcpm.o -L./ -l:libm.a -l:libstdc++.a -static -o m68.elf %ldflags%
+call "%~dp0..\tools\m68-ieee-compat.bat" || exit /b 1
+%gcc% %defines% %includes% %gccflags% ..\m68.cxx ..\m68000.cxx nlcpm.c -l:startcpm.o -L./ -l:libm.a -l:libstdc++.a -static -o m68.elf %ldflags% %M68_IEEE_ARGS%
 
 if %ERRORLEVEL% NEQ 0 ( goto alldone )
 

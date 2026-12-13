@@ -31,7 +31,8 @@ rem build the actual app
 %gccpath%\bin\m68k-elf-as -mcpu=68000 %1.s -o %1.o || exit /b 1
 
 rem actually build the app
-%gcc% %defines% %includes% %gccflags% newlib68.c -l:%1.o -l:m68start.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o %1.elf %ldflags% || exit /b 1
+call "%~dp0..\tools\m68-ieee-compat.bat" || exit /b 1
+%gcc% %defines% %includes% %gccflags% newlib68.c -l:%1.o -l:m68start.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o %1.elf %ldflags% %M68_IEEE_ARGS% || exit /b 1
 
 goto alldone
 

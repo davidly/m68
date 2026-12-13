@@ -473,9 +473,10 @@ installation. The existing Linux and CP/M CRTs work with GCC 16.2.0 unchanged.
 The libgcc and newlib in both GCC 8.2.0 and 16.2.0 have floating-point faults: some
 products and quotients are rounded the wrong way, some comparisons with NaNs are
 true, `fma()` isn't fused, and some infinities, NaNs, and signs of zeroes are wrong.
-The scripts link `c_tests/m68_ieee_compat.c`, which corrects them and describes which
+The Windows and Unix guest builds link `c_tests/m68_ieee_compat.c`, which corrects them and describes which
 versions have each fault, using the GNU ld options in `c_tests/m68_ieee_compat.flags`.
-`M68_IEEE_COMPAT=0` disables it. The .bat scripts don't link it. Run `python3 -m unittest discover -s tests` for the
+Set `M68_IEEE_COMPAT=0` before building to disable the wrappers.
+Run `python3 -m unittest discover -s tests` for the
 runtime regressions; install `qemu-user` for an independent execution cross-check.
 `M68_MODERN_GCC` and `M68_LEGACY_GCC` can select test compiler prefixes.
 

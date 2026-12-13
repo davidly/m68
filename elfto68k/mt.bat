@@ -40,7 +40,8 @@ rem build the assembly portion with _start and syscalls
 
 rem actually compile and link the app
 
-%gcc% %defines% %includes% %gccflags% %1.c nlcpm.c -l:startcpm.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o %1.elf %ldflags%
+call "%~dp0..\tools\m68-ieee-compat.bat" || exit /b 1
+%gcc% %defines% %includes% %gccflags% %1.c nlcpm.c -l:startcpm.o -L./ -static-libgcc -l:libm.a -l:libstdc++.a -static -o %1.elf %ldflags% %M68_IEEE_ARGS%
 
 if %ERRORLEVEL% NEQ 0 ( goto alldone )
 

@@ -38,7 +38,8 @@ rem build the assembly portion with _start and syscalls
 %gccpath%\bin\m68k-elf-as -mcpu=68000 m68start.s -o m68start.o || exit /b 1
 
 rem actually build the app
-%gcc% %defines% %includes% %gccflags% %1.c newlib68.c -l:m68start.o -L./ -l:libm.a -l:libstdc++.a -o %1.elf %ldflags% || exit /b 1
+call "%~dp0..\tools\m68-ieee-compat.bat" || exit /b 1
+%gcc% %defines% %includes% %gccflags% %1.c newlib68.c -l:m68start.o -L./ -l:libm.a -l:libstdc++.a -o %1.elf %ldflags% %M68_IEEE_ARGS% || exit /b 1
 rem %gccpath%\m68k-elf\bin\objdump.exe -d --insn-width=4 %1.elf >%1.txt
 
 goto alldone
