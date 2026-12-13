@@ -10,6 +10,7 @@ import contextlib
 import datetime
 import difflib
 import fnmatch
+import functools
 import gzip
 import hashlib
 import json
@@ -98,7 +99,8 @@ def make_cases(profile, root):
                                          for resource in words(resources)})) or ('filesystem',)
 
     def add(case, segment):
-        case.priority = segment.get('priority', 0)
+        # A per-app priority lets one long chain in a large segment start first.
+        case.priority = policy.get('priorities', {}).get(case.app.rsplit('/', 1)[-1], segment.get('priority', 0))
         # Scripts need an explicit opt-in plus an audited app policy before
         # losing their barrier. Explicit serial=True always stays exclusive.
         script = any(step.script for step in case.steps)
@@ -386,6 +388,8 @@ def compiler_reference(root, output, reference, cases):
         identity = elf_compiler(root / binary)
         selected = closest_compiler(identity, entry['compilers'])
         if selected is None:
+            if entry.get('use_baseline_for_unlisted_compilers', False):
+                continue
             raise ValueError('No validated compiler reference for %s: %s (-O%s). '
                              'Verify its output independently before adding a reference.' %
                              (binary, identity, case.opt))
@@ -497,6 +501,17 @@ def comparison_actual(expected, actual, *, allow_type_variants=True):
     return result, tolerated
 
 
+@functools.lru_cache(maxsize=None)
+def portable_line(line):
+    """Normalize one line's runtime fields; None drops it. Transcripts repeat many lines."""
+    line = portable_runtime_line(line)
+    if line is None: return None
+    for pattern, replacement in RUNTIME_FIELDS:
+        match = pattern.fullmatch(line)
+        if match: return match.expand(replacement)
+    return line
+
+
 def normalize(text, whitespace='exact', ignore_lines=(), *, runtime_fields=False, ignore_blank_lines=False):
     lines = text.replace('\r\n', '\n').splitlines()
     # Only boundary timestamps are metadata. Embedded program output stays intact.
@@ -505,18 +520,7 @@ def normalize(text, whitespace='exact', ignore_lines=(), *, runtime_fields=False
     if lines and is_date(lines[-1]): lines.pop()
     if ignore_lines: lines = [s for s in lines if not any(re.fullmatch(pattern, s) for pattern in ignore_lines)]
     if runtime_fields:
-        portable = []
-        for line in lines:
-            line = portable_runtime_line(line)
-            if line is None:
-                continue
-            for pattern, replacement in RUNTIME_FIELDS:
-                match = pattern.fullmatch(line)
-                if match:
-                    line = match.expand(replacement)
-                    break
-            portable.append(line)
-        lines = portable
+        lines = [line for line in map(portable_line, lines) if line is not None]
     if ignore_blank_lines:
         lines = [line for line in lines if line.strip()]
     if whitespace == 'all': lines = [''.join(s.split()) for s in lines]
@@ -595,6 +599,10 @@ class Runner:
         else:
             try: os.killpg(p.pid, signal.SIGKILL)
             except ProcessLookupError: pass
+            except PermissionError:
+                # macOS refuses killpg once the group leader has exited but not been reaped.
+                try: p.kill()
+                except OSError: pass
 
     def stop(self):
         self.stopped.set()
@@ -697,13 +705,68 @@ def resource_conflict(left, right):
                 set(right.writes).intersection(left.reads))
 
 
-def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
-    """Fill workers with independent cases, preserving conflict and output order."""
+class Scheduler:
+    """Workers and fixtures shared by every case list executing at once.
+
+    Each case list keeps its own order and barriers. A case starts only while a
+    worker is free and no running case, in any list, holds a conflicting fixture.
+    An exclusive case waits until nothing runs anywhere, and blocks new starts
+    while it waits. Lists that are waiting for a worker share them evenly.
+    """
+    def __init__(self, jobs):
+        self.jobs = jobs
+        self.cond = threading.Condition()
+        self.running = {}
+        self.hungry = set()
+        self.waiting_alone = 0
+        self.alone_owner = None
+
+    def busy(self, owner):
+        # The caller holds self.cond. True when owner must wait for a worker.
+        if self.alone_owner is not None or self.waiting_alone or len(self.running) >= self.jobs:
+            return True
+        mine = sum(o is owner for _, o in self.running.values())
+        return any(sum(o is other for _, o in self.running.values()) < mine
+                   for other in self.hungry if other is not owner)
+
+    def set_hungry(self, owner, hungry):
+        if hungry: self.hungry.add(owner)
+        elif owner in self.hungry:
+            self.hungry.discard(owner)
+            self.cond.notify_all()
+
+    def conflicts(self, case, earlier):
+        return any(resource_conflict(case, other) for other in [*(c for c, _ in self.running.values()), *earlier])
+
+    @contextlib.contextmanager
+    def alone(self):
+        with self.cond:
+            self.waiting_alone += 1
+            try:
+                while self.alone_owner is not None or self.running:
+                    self.cond.wait(1)
+            finally: self.waiting_alone -= 1
+            self.alone_owner = threading.get_ident()
+        try: yield
+        finally:
+            with self.cond:
+                self.alone_owner = None
+                self.cond.notify_all()
+
+
+def execute(cases, runner, jobs, progress_offset=0, progress_total=None, scheduler=None, label=''):
+    """Fill workers with independent cases, preserving conflict and output order.
+
+    Pass a shared scheduler to run several case lists at once in separate threads.
+    """
+    scheduler = scheduler or Scheduler(jobs)
     results = [None] * len(cases)
     finished = 0
     total = len(cases) if progress_total is None else progress_total
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=jobs)
     active = {}
+    done = []
+    owner = object()
 
     def completed(index, result):
         nonlocal finished
@@ -711,32 +774,53 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
         finished += 1
         count = progress_offset + finished
         if count % 25 == 0 or finished == len(cases):
-            print('%d/%d finished' % (count, total), flush=True)
+            print('%s%d/%d finished' % (label, count, total), flush=True)
         if result['status'] != 'passed':
-            print(result['status'].upper() + ' ' + result['name'] + ': ' + result.get('reason', ''), flush=True)
+            print(label + result['status'].upper() + ' ' + result['name'] + ': ' + result.get('reason', ''), flush=True)
+
+    def stopped(future):
+        with scheduler.cond:
+            scheduler.running.pop(id(active[future][1]), None)
+            done.append(future)
+            scheduler.cond.notify_all()
 
     def drain(batch):
         waiting = list(batch)
-        while waiting or active:
-            for index, case in sorted(waiting, key=lambda entry: -entry[1].priority):
-                if len(active) >= jobs:
-                    break
-                running = [entry[1] for entry in active.values()]
-                # Priority chooses only independent work. Conflicting cases
-                # retain their original order, including queued readers/writers.
-                earlier = [other for other_index, other in waiting if other_index < index]
-                if any(resource_conflict(case, other) for other in running + earlier):
-                    continue
-                active[pool.submit(runner.run, case)] = (index, case)
-                waiting.remove((index, case))
-            done, _ = concurrent.futures.wait(active, return_when=concurrent.futures.FIRST_COMPLETED)
-            for future in done:
-                index, _ = active.pop(future)
-                completed(index, future.result())
+        with scheduler.cond:
+            try:
+                while waiting or active:
+                    hungry = False
+                    for index, case in sorted(waiting, key=lambda entry: -entry[1].priority):
+                        if scheduler.busy(owner):
+                            hungry = True
+                            break
+                        # Priority chooses only independent work. Conflicting cases
+                        # retain their original order, including queued readers/writers.
+                        earlier = [other for other_index, other in waiting if other_index < index]
+                        if scheduler.conflicts(case, earlier):
+                            continue
+                        scheduler.running[id(case)] = (case, owner)
+                        future = pool.submit(runner.run, case)
+                        active[future] = (index, case)
+                        waiting.remove((index, case))
+                        future.add_done_callback(stopped)
+                    scheduler.set_hungry(owner, hungry)
+                    if not done:
+                        # Another list's progress can also unblock this one.
+                        scheduler.cond.wait(1)
+                    while done:
+                        future = done.pop(0)
+                        index, _ = active.pop(future)
+                        completed(index, future.result())
+            finally: scheduler.set_hungry(owner, False)
+
+    def alone(index, case, manager=None):
+        with scheduler.alone(), (manager or contextlib.nullcontext()):
+            completed(index, runner.run(case))
 
     def timing_tests(deferred):
         for index, case in deferred:
-            completed(index, runner.run(case))
+            alone(index, case)
         deferred.clear()
 
     try:
@@ -756,9 +840,7 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
                 drain(batch)
                 batch = []
                 timing_tests(deferred)
-                manager = preserve_terminal() if case.terminal and sys.stdin.isatty() else contextlib.nullcontext()
-                with manager:
-                    completed(index, runner.run(case))
+                alone(index, case, preserve_terminal() if case.terminal and sys.stdin.isatty() else None)
             else:
                 # Runner skips noninteractive terminal cases without starting a
                 # child, so they do not need to drain the worker pool.
@@ -766,11 +848,10 @@ def execute(cases, runner, jobs, progress_offset=0, progress_total=None):
         drain(batch)
         timing_tests(deferred)
         for index, case in terminals:
-            with preserve_terminal():
-                completed(index, runner.run(case))
+            alone(index, case, preserve_terminal())
     except BaseException:
         runner.stop()
-        for future in active:
+        for future in list(active):
             future.cancel()
         raise
     finally:
@@ -790,7 +871,8 @@ def main(argv=None, root=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('mode', nargs='?', default='default', help='default, native, nested, a host emulator, or a legacy compiler alias')
     parser.add_argument('--outer', choices=list(HOST_FOLDERS), help='Run this suite through OUTER and its bin/<inner> guest (x32os uses x32bin)')
-    parser.add_argument('--variant', choices=list(config['profiles']), default=config['default'])
+    parser.add_argument('--variant', choices=[*config['profiles'], 'all'], default=config['default'],
+                        help='Test profile; all runs every profile at once, sharing workers and fixtures')
     parser.add_argument('-j', '--jobs', type=positive, default=min(8, os.cpu_count() or 1))
     parser.add_argument('--timeout', type=float, default=0, help='Seconds per process; 0 preserves unlimited legacy runs')
     parser.add_argument('--suite', action='append', help='Select a suite (repeatable); --list shows available tests')
@@ -808,146 +890,197 @@ def main(argv=None, root=None):
         if args.mode != 'default': parser.error('Use either a positional mode or --outer, not both')
         args.mode = args.outer
     if not math.isfinite(args.timeout) or args.timeout < 0 or args.diff_lines < 0: parser.error('Timeout and diff-lines must be nonnegative')
-    profile = config['profiles'][args.variant]
-    windows_gcc16 = (os.name == 'nt' and args.variant == 'm68'
-                     and os.environ.get('M68_GCC_VERSION', '16.2.0') in ('', '16.2.0')
-                     and all((root / 'gcc-16.2.0/bin' / tool).is_file()
-                             for tool in ('m68k-elf-gcc.exe', 'm68k-elf-as.exe')))
-    all_cases = make_cases(profile, root)
-    cases = all_cases
-    suite_names = {s['id'] for s in profile['suites']}
+    variants = list(config['profiles']) if args.variant == 'all' else [args.variant]
+    plans = []
+    suite_names = set()
+    for variant in variants:
+        profile = config['profiles'][variant]
+        all_cases = make_cases(profile, root)
+        suite_names.update(s['id'] for s in profile['suites'])
+        cases = [c for c in all_cases if (not args.suite or c.suite in args.suite)
+                 and (not args.only or any(fnmatch.fnmatchcase(c.name, x) or fnmatch.fnmatchcase(c.app, x) for x in args.only))
+                 and (not args.opt or c.opt in args.opt)]
+        # With all, a profile without the selected tests is left out.
+        if cases: plans.append((variant, profile, cases, all_cases))
     if args.suite and set(args.suite) - suite_names:
         parser.error('Unknown suite; available: ' + ', '.join(sorted(suite_names)))
-    cases = [c for c in cases if (not args.suite or c.suite in args.suite)
-             and (not args.only or any(fnmatch.fnmatchcase(c.name, x) or fnmatch.fnmatchcase(c.app, x) for x in args.only))
-             and (not args.opt or c.opt in args.opt)]
-    if not cases: parser.error('No tests selected')
+    if not plans: parser.error('No tests selected')
+    written = [path for _, profile, _, _ in plans for path in
+               [profile.get('report', 'runall_results.json'), *(output['path'] for output in profile['outputs'])]]
+    if len(written) != len(set(written)):
+        parser.error('These profiles write the same transcript or report; run them one at a time')
     if args.list:
-        for c in cases:
-            tags = (' [exclusive]' if c.serial else '') + (' [terminal]' if c.terminal else '')
-            if c.priority: tags += ' [priority %d]' % c.priority
-            if c.timing: tags += ' [deferred timing]'
-            if c.reads: tags += ' [reads ' + ', '.join(c.reads) + ']'
-            if c.writes: tags += ' [writes ' + ', '.join(c.writes) + ']'
-            print(c.name + tags)
+        for variant, profile, cases, all_cases in plans:
+            if len(variants) > 1: print('== ' + variant)
+            for c in cases:
+                tags = (' [exclusive]' if c.serial else '') + (' [terminal]' if c.terminal else '')
+                if c.priority: tags += ' [priority %d]' % c.priority
+                if c.timing: tags += ' [deferred timing]'
+                if c.reads: tags += ' [reads ' + ', '.join(c.reads) + ']'
+                if c.writes: tags += ' [writes ' + ', '.join(c.writes) + ']'
+                print(c.name + tags)
         return 0
     filtered = bool(args.only or args.opt)
-    compare = not args.no_compare and not filtered
     if filtered and not args.no_compare: print('Filtered run: historical full-suite comparison disabled.')
-    try: command = runner_command(root, profile, args.mode, args.emulator, args.emulator_arg)
-    except (ValueError, FileNotFoundError) as e: parser.error(str(e))
-    output_root = (args.output_dir or root).resolve()
-    results, comparisons = [], []
+    runners = []
+    for variant, profile, cases, all_cases in plans:
+        try: command = runner_command(root, profile, args.mode, args.emulator, args.emulator_arg)
+        except (ValueError, FileNotFoundError) as e: parser.error(str(e))
+        runners.append(Runner(root, command, args))
     started = time.monotonic()
-    print('%s: %d tests, %d workers, mode %s' % (args.variant, len(cases), args.jobs, args.mode), flush=True)
+    for variant, profile, cases, all_cases in plans:
+        print('%s: %d tests, %d workers, mode %s' % (variant, len(cases), args.jobs, args.mode), flush=True)
     try:
         with checkout_lock(root):
-            runner = Runner(root, command, args)
-            run_stamp = datetime.datetime.now().astimezone().isoformat()
-            combined = None
-            if profile.get('scheduling', {}).get('combine_outputs', False):
-                # Audited early suites run before directory readers that must
-                # see their completed filesystem state. Output order stays original.
-                early = profile['scheduling'].get('start_first_suites', [])
-                execution_cases = sorted(cases, key=lambda c: early.index(c.suite)
-                                         if c.suite in early else len(early))
-                combined = execute(execution_cases, runner, args.jobs)
-                by_name = {r['name']: r for r in combined}
-                combined = [by_name[c.name] for c in cases]
-            for output in profile['outputs']:
-                chosen = [c for c in cases if c.suite in output['suites']]
-                if not chosen: continue
-                stamp = run_stamp if combined is not None else datetime.datetime.now().astimezone().isoformat()
-                if combined is None:
-                    group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases))
-                else:
-                    group = [r for r in combined if r['suite'] in output['suites']]
-                results.extend(group)
-                end_stamp = datetime.datetime.now().astimezone().isoformat()
-                baseline_opts = output.get('baseline_opts')
-                sections = []
-                baseline_sections = []
-                for case, result in zip(chosen, group):
-                    stdout = result['stdout']
-                    if not baseline_opts or case.opt in baseline_opts:
-                        baseline_sections.append(stdout)
-                    if baseline_opts and case.opt and stdout:
-                        stdout = '=== ' + case.name + ' ===\n' + stdout
-                    sections.append(stdout)
-                transcript = stamp + '\n' + ''.join(sections) + end_stamp + '\n'
-                destination = output_root / output['path']
-                atomic_write(destination, transcript)
-                errors = ''.join('=== ' + r['name'] + ' ===\n' + r['stderr'] for r in group if r['stderr'])
-                atomic_write(Path(str(destination) + '.stderr'), errors)
-                full_names = {c.name for c in all_cases if c.suite in output['suites']}
-                complete = {c.name for c in chosen} == full_names
-                if not args.no_compare and not complete and not filtered:
-                    print('Partial transcript: full-baseline comparison disabled for ' + output['path'])
-                unavailable = [r for r in group if r.get('prerequisite')]
-                if compare and complete and unavailable:
-                    print('Baseline comparison skipped for %s: missing prerequisite for %s' % (output['path'], ', '.join(r['name'] for r in unavailable)))
-                elif compare and complete:
-                    linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' or windows_gcc16 else None
-                    baseline_name = linux_baseline or output['baseline']
-                    baseline = root / baseline_name
-                    if not baseline.is_file():
-                        comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': 'Missing baseline'})
-                        print('Missing baseline: ' + str(baseline))
-                    else:
-                        opener = gzip.open if baseline.suffix == '.gz' else open
-                        with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
-                            reference_text = reference.read()
-                        try:
-                            reference_text, compilers = compiler_reference(root, output, reference_text, chosen)
-                        except (ValueError, OSError, struct.error, KeyError) as error:
-                            comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': str(error)})
-                            print('Baseline comparison failed: ' + str(error))
-                            continue
-                        if compilers:
-                            print('Compiler references: ' + ', '.join(sorted({
-                                c['compiler'] if c['compiler'] == c['reference_compiler']
-                                else c['compiler'] + ' -> ' + c['reference_compiler'] for c in compilers
-                            })))
-                        actual_text = stamp + '\n' + ''.join(baseline_sections) + end_stamp + '\n'
-                        # Linux baselines, and outputs that opt in, store the checkout as a placeholder.
-                        if linux_baseline or output.get('checkout_placeholder', False):
-                            checkout = root.as_posix()
-                            actual_text = actual_text.replace(checkout + '/', '<checkout>/')
-                            if root.drive:
-                                # M68 guest output can omit the Windows drive prefix.
-                                actual_text = actual_text.replace(checkout[len(root.drive):] + '/', '<checkout>/')
-                        whitespace = output.get('whitespace', 'exact')
-                        ignore_lines = output.get('ignore_lines', [])
-                        normalization = dict(runtime_fields=True, ignore_blank_lines=output.get('ignore_blank_lines', False))
-                        expected = normalize(reference_text, whitespace, ignore_lines, **normalization)
-                        actual = normalize(actual_text, whitespace, ignore_lines, **normalization)
-                        actual, tolerated = comparison_actual(expected, actual, allow_type_variants=not bool(compilers))
-                        if tolerated:
-                            print('Accepted %d compiler-dependent numeric lines in %s' % (tolerated, output['path']))
-                        diff = list(difflib.unified_diff(expected, actual, fromfile=str(baseline), tofile=str(destination), lineterm=''))
-                        comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff), 'tolerated_numeric_lines': tolerated,
-                                            **({'compilers': compilers} if compilers else {})})
-                        if diff:
-                            atomic_write(Path(str(destination) + '.diff'), '\n'.join(diff) + '\n')
-                            print('\n'.join(diff[:args.diff_lines]))
-                            if len(diff) > args.diff_lines: print('Full difference: ' + str(destination) + '.diff')
-                        else:
-                            unlink_if_exists(Path(str(destination) + '.diff'))
-            counts = {status: sum(r['status'] == status for r in results) for status in ['passed', 'failed', 'skipped', 'cancelled']}
-            report = {'profile': args.variant, 'mode': args.mode, 'jobs': args.jobs,
-                      'seconds': round(time.monotonic() - started, 3), 'counts': counts,
-                      'comparisons': comparisons, 'results': [{k: v for k, v in r.items() if k not in ('stdout', 'stderr')} for r in results]}
-            report_path = output_root / profile.get('report', 'runall_results.json')
-            atomic_write(report_path, json.dumps(report, indent=2) + '\n')
-            print('%s: %d passed, %d failed, %d skipped; %.2fs; %s' %
-                  (args.variant, counts['passed'], counts['failed'], counts['skipped'], report['seconds'], report_path))
-            return int(bool(counts['failed'] or counts['cancelled'] or any(not c['matched'] for c in comparisons)))
+            scheduler = Scheduler(args.jobs)
+            if len(plans) == 1:
+                return run_profile(root, args, *plans[0], runners[0], scheduler, started, '')
+            # Each profile keeps its own order, transcripts, and report. The shared
+            # scheduler keeps their fixture writers apart and limits total workers.
+            outcomes = {}
+            def work(plan, runner):
+                try: outcomes[plan[0]] = run_profile(root, args, *plan, runner, scheduler, started, plan[0] + ': ')
+                except BaseException as e:
+                    outcomes[plan[0]] = e
+                    for other in runners:
+                        try: other.stop()
+                        except OSError: pass
+            threads = [threading.Thread(target=work, args=(plan, runner), daemon=True)
+                       for plan, runner in zip(plans, runners)]
+            for thread in threads: thread.start()
+            try:
+                for thread in threads:
+                    while thread.is_alive(): thread.join(0.2)
+            except KeyboardInterrupt:
+                try:
+                    for runner in runners: runner.stop()
+                finally:
+                    for thread in threads: thread.join()
+                raise
+            for variant, _, _, _ in plans:
+                if isinstance(outcomes.get(variant), BaseException): raise outcomes[variant]
+            return max(outcomes.values())
     except KeyboardInterrupt:
         print('Interrupted; stopped child process groups.', file=sys.stderr)
         return 130
     except (RuntimeError, OSError) as e:
         print(str(e), file=sys.stderr)
         return 2
+
+
+def run_profile(root, args, variant, profile, cases, all_cases, runner, scheduler, started, label):
+    """Run one profile's selected cases, write its transcripts and report, and return its exit status."""
+    windows_gcc16 = (os.name == 'nt' and variant == 'm68'
+                     and os.environ.get('M68_GCC_VERSION', '16.2.0') in ('', '16.2.0')
+                     and all((root / 'gcc-16.2.0/bin' / tool).is_file()
+                             for tool in ('m68k-elf-gcc.exe', 'm68k-elf-as.exe')))
+    filtered = bool(args.only or args.opt)
+    compare = not args.no_compare and not filtered
+    output_root = (args.output_dir or root).resolve()
+    results, comparisons = [], []
+    run_stamp = datetime.datetime.now().astimezone().isoformat()
+    combined = None
+    if profile.get('scheduling', {}).get('combine_outputs', False):
+        # Audited early suites run before directory readers that must
+        # see their completed filesystem state. Output order stays original.
+        early = profile['scheduling'].get('start_first_suites', [])
+        execution_cases = sorted(cases, key=lambda c: early.index(c.suite)
+                                 if c.suite in early else len(early))
+        combined = execute(execution_cases, runner, args.jobs, scheduler=scheduler, label=label)
+        by_name = {r['name']: r for r in combined}
+        combined = [by_name[c.name] for c in cases]
+    for output in profile['outputs']:
+        chosen = [c for c in cases if c.suite in output['suites']]
+        if not chosen: continue
+        stamp = run_stamp if combined is not None else datetime.datetime.now().astimezone().isoformat()
+        if combined is None:
+            group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases),
+                            scheduler=scheduler, label=label)
+        else:
+            group = [r for r in combined if r['suite'] in output['suites']]
+        if runner.stopped.is_set():
+            # Another profile failed or the run was interrupted: write nothing.
+            raise KeyboardInterrupt
+        results.extend(group)
+        end_stamp = datetime.datetime.now().astimezone().isoformat()
+        baseline_opts = output.get('baseline_opts')
+        sections = []
+        baseline_sections = []
+        for case, result in zip(chosen, group):
+            stdout = result['stdout']
+            if not baseline_opts or case.opt in baseline_opts:
+                baseline_sections.append(stdout)
+            if baseline_opts and case.opt and stdout:
+                stdout = '=== ' + case.name + ' ===\n' + stdout
+            sections.append(stdout)
+        transcript = stamp + '\n' + ''.join(sections) + end_stamp + '\n'
+        destination = output_root / output['path']
+        atomic_write(destination, transcript)
+        errors = ''.join('=== ' + r['name'] + ' ===\n' + r['stderr'] for r in group if r['stderr'])
+        atomic_write(Path(str(destination) + '.stderr'), errors)
+        full_names = {c.name for c in all_cases if c.suite in output['suites']}
+        complete = {c.name for c in chosen} == full_names
+        if not args.no_compare and not complete and not filtered:
+            print('Partial transcript: full-baseline comparison disabled for ' + output['path'])
+        unavailable = [r for r in group if r.get('prerequisite')]
+        if compare and complete and unavailable:
+            print('Baseline comparison skipped for %s: missing prerequisite for %s' % (output['path'], ', '.join(r['name'] for r in unavailable)))
+        elif compare and complete:
+            linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' or windows_gcc16 else None
+            baseline_name = linux_baseline or output['baseline']
+            baseline = root / baseline_name
+            if not baseline.is_file():
+                comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': 'Missing baseline'})
+                print('Missing baseline: ' + str(baseline))
+            else:
+                opener = gzip.open if baseline.suffix == '.gz' else open
+                with opener(baseline, 'rt', encoding='utf-8', errors='replace') as reference:
+                    reference_text = reference.read()
+                try:
+                    reference_text, compilers = compiler_reference(root, output, reference_text, chosen)
+                except (ValueError, OSError, struct.error, KeyError) as error:
+                    comparisons.append({'baseline': str(baseline), 'matched': False, 'reason': str(error)})
+                    print('Baseline comparison failed: ' + str(error))
+                    continue
+                if compilers:
+                    print('Compiler references: ' + ', '.join(sorted({
+                        c['compiler'] if c['compiler'] == c['reference_compiler']
+                        else c['compiler'] + ' -> ' + c['reference_compiler'] for c in compilers
+                    })))
+                actual_text = stamp + '\n' + ''.join(baseline_sections) + end_stamp + '\n'
+                # Linux baselines, and outputs that opt in, store the checkout as a placeholder.
+                if linux_baseline or output.get('checkout_placeholder', False):
+                    checkout = root.as_posix()
+                    actual_text = actual_text.replace(checkout + '/', '<checkout>/')
+                    if root.drive:
+                        # M68 guest output can omit the Windows drive prefix.
+                        actual_text = actual_text.replace(checkout[len(root.drive):] + '/', '<checkout>/')
+                whitespace = output.get('whitespace', 'exact')
+                ignore_lines = output.get('ignore_lines', [])
+                normalization = dict(runtime_fields=True, ignore_blank_lines=output.get('ignore_blank_lines', False))
+                expected = normalize(reference_text, whitespace, ignore_lines, **normalization)
+                actual = normalize(actual_text, whitespace, ignore_lines, **normalization)
+                actual, tolerated = comparison_actual(expected, actual, allow_type_variants=not bool(compilers))
+                if tolerated:
+                    print('Accepted %d compiler-dependent numeric lines in %s' % (tolerated, output['path']))
+                diff = list(difflib.unified_diff(expected, actual, fromfile=str(baseline), tofile=str(destination), lineterm=''))
+                comparisons.append({'baseline': str(baseline), 'matched': not diff, 'diff_lines': len(diff), 'tolerated_numeric_lines': tolerated,
+                                    **({'compilers': compilers} if compilers else {})})
+                if diff:
+                    atomic_write(Path(str(destination) + '.diff'), '\n'.join(diff) + '\n')
+                    print('\n'.join(diff[:args.diff_lines]))
+                    if len(diff) > args.diff_lines: print('Full difference: ' + str(destination) + '.diff')
+                else:
+                    unlink_if_exists(Path(str(destination) + '.diff'))
+    counts = {status: sum(r['status'] == status for r in results) for status in ['passed', 'failed', 'skipped', 'cancelled']}
+    report = {'profile': variant, 'mode': args.mode, 'jobs': args.jobs,
+              'seconds': round(time.monotonic() - started, 3), 'counts': counts,
+              'comparisons': comparisons, 'results': [{k: v for k, v in r.items() if k not in ('stdout', 'stderr')} for r in results]}
+    report_path = output_root / profile.get('report', 'runall_results.json')
+    atomic_write(report_path, json.dumps(report, indent=2) + '\n')
+    print('%s: %d passed, %d failed, %d skipped; %.2fs; %s' %
+          (variant, counts['passed'], counts['failed'], counts['skipped'], report['seconds'], report_path))
+    return int(bool(counts['failed'] or counts['cancelled'] or any(not c['matched'] for c in comparisons)))
 
 
 if __name__ == '__main__':

@@ -529,6 +529,115 @@ print('first')
             result = m.main(['--emulator',sys.executable,'--output-dir',str(self.root/'output'),*args], root=self.root)
         return result, out.getvalue()
 
+    def test_shared_scheduler_keeps_fixtures_apart_and_limits_workers(self):
+        lock = threading.Lock()
+        active = []
+        overlapped = threading.Event()
+        errors = []
+        def run(case):
+            with lock:
+                if any(m.resource_conflict(case, other) for other in active):
+                    errors.append(case.name + ' overlapped a conflicting case')
+                active.append(case)
+                if len(active) > 3: errors.append('more than 3 workers')
+                if len({c.suite for c in active}) > 1: overlapped.set()
+            time.sleep(.05)
+            with lock: active.remove(case)
+            return {'name': case.name, 'status': 'passed'}
+        runner = types.SimpleNamespace(run=run, stop=lambda: None)
+        scheduler = m.Scheduler(3)
+        def cases(suite):
+            return [m.Case(suite + str(i), suite, writes=('trw.dat',) if i % 3 == 0 else ()) for i in range(12)]
+        results = {}
+        def work(suite):
+            results[suite] = m.execute(cases(suite), runner, 3, scheduler=scheduler)
+        with contextlib.redirect_stdout(io.StringIO()):
+            threads = [threading.Thread(target=work, args=(suite,)) for suite in ('one', 'two')]
+            for thread in threads: thread.start()
+            for thread in threads: thread.join(10)
+        self.assertEqual(errors, [])
+        self.assertTrue(overlapped.is_set(), 'Lists did not run at the same time')
+        for suite in ('one', 'two'):
+            self.assertEqual([r['name'] for r in results[suite]], [suite + str(i) for i in range(12)])
+
+    def test_shared_scheduler_runs_barriers_alone(self):
+        lock = threading.Lock()
+        active = set()
+        started = threading.Event()
+        errors = []
+        def run(case):
+            with lock:
+                if (case.serial or 'barrier' in active) and active:
+                    errors.append('%s overlapped %s' % (case.name, sorted(active)))
+                active.add(case.name)
+            if case.name == 'other0': started.set()
+            time.sleep(.05)
+            with lock: active.remove(case.name)
+            return {'name': case.name, 'status': 'passed'}
+        runner = types.SimpleNamespace(run=run, stop=lambda: None)
+        scheduler = m.Scheduler(4)
+        lists = {'barrier': [m.Case('barrier', 'c', serial=True), m.Case('barrier-after', 'c')],
+                 'other': [m.Case('other%d' % i, 'c') for i in range(8)]}
+        def work(name):
+            if name == 'barrier': started.wait(3)
+            m.execute(lists[name], runner, 4, scheduler=scheduler)
+        with contextlib.redirect_stdout(io.StringIO()):
+            threads = [threading.Thread(target=work, args=(name,)) for name in lists]
+            for thread in threads: thread.start()
+            for thread in threads: thread.join(10)
+        self.assertFalse(any(thread.is_alive() for thread in threads))
+        self.assertEqual(errors, [])
+
+    def two_profile_config(self):
+        def profile(name, report):
+            return {'name': name, 'scheduling': {'filesystem_writers': {'shared': ['shared.dat']}},
+                    'suites': [{'id': 'c', 'segments': [
+                        {'kind': 'once', 'name': 'meet', 'binary': name + '_meet.py', 'serial': False},
+                        {'kind': 'once', 'name': 'shared', 'binary': 'shared.py', 'serial': False}]}],
+                    'outputs': [{'path': name + '.txt', 'baseline': name + '_baseline.txt', 'suites': ['c']}],
+                    'report': report}
+        return {'default': 'one', 'profiles': {'one': profile('one', 'one.json'),
+                                               'two': profile('two', 'two.json')}}
+
+    def test_cli_variant_all_runs_profiles_together_with_separate_reports(self):
+        (self.root/'test_suites.json').write_text(json.dumps(self.two_profile_config()))
+        for name, other in (('one', 'two'), ('two', 'one')):
+            # Each profile's first test waits until the other profile has started.
+            self.script(name + '_meet.py', "from pathlib import Path\nimport time\nPath('%s.started').touch()\n"
+                        "end=time.monotonic()+3\nwhile not Path('%s.started').exists():\n"
+                        "    assert time.monotonic()<end, 'profiles ran one at a time'\n    time.sleep(.01)\n"
+                        "print('met')\n" % (name, other))
+            (self.root/(name + '_baseline.txt')).write_text('Mon old date\nmet\nshared\nTue old date\n')
+        self.script('shared.py', "import os,time\nfd=os.open('shared.dat', os.O_CREAT|os.O_EXCL|os.O_WRONLY)\n"
+                    "time.sleep(.2)\nos.close(fd)\nos.unlink('shared.dat')\nprint('shared')\n")
+        code, output = self.invoke('--variant', 'all', '-j', '4')
+        self.assertEqual(code, 0, output)
+        for name in ('one', 'two'):
+            report = json.loads((self.root/'output'/(name + '.json')).read_text())
+            self.assertEqual(report['profile'], name)
+            self.assertEqual(report['counts']['passed'], 2, output)
+            self.assertIn('met\nshared', (self.root/'output'/(name + '.txt')).read_text())
+        (self.root/'two_baseline.txt').write_text('Mon old date\nchanged\nshared\nTue old date\n')
+        for name in ('one', 'two'): (self.root/(name + '.started')).unlink()
+        code, output = self.invoke('--variant', 'all', '-j', '4')
+        self.assertEqual(code, 1, output)
+        code, output = self.invoke('--variant', 'all', '--list')
+        self.assertEqual(code, 0, output)
+        self.assertIn('== one\n', output)
+        self.assertIn('== two\n', output)
+
+    def test_cli_variant_all_refuses_profiles_sharing_an_output(self):
+        config = self.two_profile_config()
+        config['profiles']['two']['report'] = 'one.json'
+        (self.root/'test_suites.json').write_text(json.dumps(config))
+        with self.assertRaises(SystemExit):
+            self.invoke('--variant', 'all')
+        # A single profile is unaffected.
+        (self.root/'one_meet.py').write_text('print("met")\n')
+        self.script('shared.py', 'print("shared")\n')
+        code, output = self.invoke('--variant', 'one', '--no-compare')
+        self.assertEqual(code, 0, output)
+
     def test_cli_baseline_comparison_and_runtime_failures(self):
         (self.root/'test_suites.json').write_text(json.dumps(self.config()))
         self.script('echo.py', 'print("hello")\n')
