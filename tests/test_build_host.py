@@ -10,6 +10,13 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+def load_tests(loader, tests, pattern):
+    # These cover the POSIX build scripts used on Linux and macOS. On Windows mr.bat builds the emulator instead, so
+    # there is nothing to test here. Without mr.bat, the tests run and fail, since nothing could build the emulator.
+    if os.name == 'nt' and (ROOT/'mr.bat').is_file():
+        return unittest.TestSuite()
+    return tests
+
 class HostBuildTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='host build space ')
