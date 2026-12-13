@@ -66,8 +66,13 @@ class _AztecStartupChecks:
         cls.temp = tempfile.TemporaryDirectory(prefix='aztec-startup-')
         cls.addClassCleanup(cls.temp.cleanup)
         cls.work = Path(cls.temp.name)
-        # Build our runtime objects with the normal script, not canned binaries.
-        cls.run_command(['bash', './mlib.sh'], cls.aztec / 'tests')
+        # Build our runtime objects with the normal script, not canned binaries. mlib.sh passes -u, which only
+        # ntvdm builds for case-sensitive file systems accept, so Windows uses mlib.bat.
+        if os.name == 'nt':
+            script = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', 'call', str(cls.aztec / 'tests/mlib.bat')]
+        else:
+            script = ['bash', './mlib.sh']
+        cls.run_command(script, cls.aztec / 'tests')
         objects = ['C68K.LIB'] if cls.legacy else ['AZCPM.R', 'AZMALLOC.R', 'C68K.LIB']
         for name in objects:
             shutil.copy2(cls.aztec / 'tests' / name, cls.work / name)
@@ -108,7 +113,8 @@ class _AztecStartupChecks:
     @classmethod
     def run_dos(cls, tool, *arguments):
         lib = 'C:\\LIB' if cls.legacy else 'C:\\LIB\\LIBS'
-        return cls.run_command([cls.dos, '-u', '-r:' + str(cls.aztec),
+        upper = [] if os.name == 'nt' else ['-u'] # Windows paths aren't case-sensitive; its ntvdm has no -u
+        return cls.run_command([cls.dos, *upper, '-r:' + str(cls.aztec),
                                 '-e:CLIB68=' + lib + ';PATH=C:\\BIN\\',
                                 tool, *arguments], cls.work)
 
