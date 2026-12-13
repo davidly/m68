@@ -56,11 +56,38 @@ def guest_command(command, arguments):
     return command + ' ' + subprocess.list2cmdline(arguments) if isinstance(command, str) else command + arguments
 
 
+def find_vcvarsall():
+    """Returns the newest Visual Studio's vcvarsall.bat with the C++ tools, or None."""
+    installer = Path(os.environ.get('ProgramFiles(x86)', r'C:\Program Files (x86)')) / 'Microsoft Visual Studio/Installer'
+    vswhere = installer / 'vswhere.exe'
+    if not vswhere.is_file():
+        return None
+    result = subprocess.run([str(vswhere), '-latest', '-products', '*', '-requires',
+                             'Microsoft.VisualStudio.Component.VC.Tools.*', '-property', 'installationPath'],
+                            capture_output=True, text=True)
+    lines = result.stdout.strip().splitlines()
+    if result.returncode or not lines:
+        return None
+    vcvarsall = Path(lines[0]) / 'VC/Auxiliary/Build/vcvarsall.bat'
+    return vcvarsall if vcvarsall.is_file() else None
+
+
 def build_converter(log):
-    if os.name == 'nt':
-        command = [os.environ.get('COMSPEC', 'cmd.exe'), '/d', '/c', 'call', str(ROOT / 'm.bat')]
-    else:
-        command = ['sh', str(ROOT / 'm.sh')]
+    if os.name != 'nt':
+        subprocess.run(['sh', str(ROOT / 'm.sh')], cwd=ROOT, stdout=log, check=True)
+        return
+
+    comspec = os.environ.get('COMSPEC', 'cmd.exe')
+    vcvarsall = None if shutil.which('cl') else find_vcvarsall()
+    if vcvarsall is None:
+        subprocess.run([comspec, '/d', '/c', 'call', str(ROOT / 'm.bat')], cwd=ROOT, stdout=log, check=True)
+        return
+
+    # cl isn't on PATH: set up the Visual Studio environment for this machine's architecture first. An x64 Python
+    # under emulation on Arm reports AMD64 in PROCESSOR_ARCHITECTURE, so prefer the native PROCESSOR_ARCHITEW6432.
+    machine = os.environ.get('PROCESSOR_ARCHITEW6432') or os.environ.get('PROCESSOR_ARCHITECTURE', 'AMD64')
+    arch = {'ARM64': 'arm64', 'X86': 'x86'}.get(machine.upper(), 'x64')
+    command = '"%s" /d /s /c ""%s" %s >nul && call "%s""' % (comspec, vcvarsall, arch, ROOT / 'm.bat')
     subprocess.run(command, cwd=ROOT, stdout=log, check=True)
 
 
