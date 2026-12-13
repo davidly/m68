@@ -83,9 +83,12 @@ def build_converter(log):
         subprocess.run([comspec, '/d', '/c', 'call', str(ROOT / 'm.bat')], cwd=ROOT, stdout=log, check=True)
         return
 
-    # cl isn't on PATH: set up the Visual Studio environment for this machine's architecture first. An x64 Python
-    # under emulation on Arm reports AMD64 in PROCESSOR_ARCHITECTURE, so prefer the native PROCESSOR_ARCHITEW6432.
+    # cl isn't on PATH: set up the Visual Studio environment for this machine's architecture first. A process that
+    # runs as x64 under emulation on Arm, or was started by one, sees PROCESSOR_ARCHITECTURE=AMD64, but
+    # PROCESSOR_IDENTIFIER names the real CPU.
     machine = os.environ.get('PROCESSOR_ARCHITEW6432') or os.environ.get('PROCESSOR_ARCHITECTURE', 'AMD64')
+    if os.environ.get('PROCESSOR_IDENTIFIER', '').upper().startswith('ARM'):
+        machine = 'ARM64'
     arch = {'ARM64': 'arm64', 'X86': 'x86'}.get(machine.upper(), 'x64')
     command = '"%s" /d /s /c ""%s" %s >nul && call "%s""' % (comspec, vcvarsall, arch, ROOT / 'm.bat')
     subprocess.run(command, cwd=ROOT, stdout=log, check=True)
