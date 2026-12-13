@@ -171,6 +171,8 @@ struct m68000
     uint32_t pc;
 
 private:
+    bool execute_fast_instruction( uint16_t raw );
+
     uint16_t sr;                                   // lower 8 bits is ccr (user accessible). upper 8 bits is supervisor only
     uint32_t isp;                                  // interrupt/supervisor stack pointer (ssp == isp on 68000) when executing handlers
     uint32_t usp;                                  // usermode stack pointer

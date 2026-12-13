@@ -460,6 +460,13 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
 
+Release builds handle common instructions before entering the general decoder.
+Traced instructions and debug builds use the original decoder. Define
+`M68_NO_FAST_PATH` (for example, `./mr.sh -DM68_NO_FAST_PATH`) to disable the
+shortcuts. `python3 -m unittest discover -s tests -p test_fast_path.py` compares
+saved randomized programs with and without them, including condition flags,
+memory, branches, tracing, and self-modifying code.
+
 On Linux, `./buildgcc-linux.sh` builds GCC 16.2.0, binutils 2.47 and newlib
 4.6.0.20260123 for the original 68000. Install `build-essential curl xz-utils
 bison flex libgmp-dev libmpfr-dev libmpc-dev zlib1g-dev` first. The builder verifies

@@ -1312,6 +1312,155 @@ void m68000::unhandled()
     emulator_hard_termination( *this, "opcode not handled:", op ); // there won't be a a handler for gcc apps so terminate
 } //unhandled
 
+#if defined( NDEBUG ) && !defined( M68_NO_FAST_PATH )
+// Handle common instructions before the general decoder extracts all opcode fields.
+// Return false without changing state for anything left to that decoder. The caller
+// only enters here when tracing and pending traps/stops are inactive.
+always_inlined bool m68000::execute_fast_instruction( uint16_t raw )
+{
+    const uint16_t src = raw & 7;
+    const uint16_t dst = ( raw >> 9 ) & 7;
+    switch ( raw >> 12 )
+    {
+        case 0:
+            if ( ( raw & 0xfff8 ) != 0x0280 ) return false; // andi.l #imm,Dn
+            dregs[src].l &= getui32( pc + 2 );
+            set_nzcv32( dregs[src].l );
+            pc += 4;
+            break;
+        case 2: // move.l / movea.l, leaving indexed/absolute operands to the decoder
+        {
+            const uint16_t sm = ( raw >> 3 ) & 7, dm = ( raw >> 6 ) & 7;
+            if ( ( sm >= 6 && !( sm == 7 && src == 4 ) ) || dm >= 6 ) return false;
+            const uint32_t ea = effective_address( sm, src, 2 );
+            const uint32_t value = effective_value32( sm, src, ea );
+            if ( dm == 0 ) dregs[dst].l = value;
+            else if ( dm == 1 ) aregs[dst] = value;
+            else setui32( effective_address( dm, dst, 2 ), value );
+            if ( dm != 1 ) set_nzcv32( value );
+            break;
+        }
+        case 4:
+            if ( ( raw & 0xfff8 ) == 0x4840 ) // swap Dn
+            {
+                uint32_t value = dregs[src].l;
+                value = ( value << 16 ) | ( value >> 16 );
+                dregs[src].l = value;
+                set_nzcv32( value );
+            }
+            else if ( ( raw & 0xff38 ) == 0x4200 && ( ( raw >> 6 ) & 3 ) != 3 ) // clr Dn
+            {
+                const unsigned size = ( raw >> 6 ) & 3;
+                if ( size == 0 ) dregs[src].b = 0;
+                else if ( size == 1 ) dregs[src].w = 0;
+                else dregs[src].l = 0;
+                sr = (uint16_t)( ( sr & 0xfff0 ) | 4 );
+            }
+            else if ( ( raw & 0xfff8 ) == 0x4a80 ) set_nzcv32( dregs[src].l ); // tst.l Dn
+            else if ( ( raw & 0xfff8 ) == 0x4ed0 ) // jmp (An)
+            {
+                pc = aregs[src];
+                return true;
+            }
+            else if ( raw == 0x4e75 ) // rts
+            {
+                pc = pop();
+                return true;
+            }
+            else return false;
+            break;
+        case 5:
+            if ( ( raw & 0xfff8 ) == 0x51c8 ) // dbra Dn,disp
+            {
+                pc += 2;
+                --dregs[src].w;
+                if ( dregs[src].w != 0xffff ) pc += (int16_t)getui16( pc );
+                else pc += 2;
+                return true;
+            }
+            if ( ( raw & 0x00f0 ) != 0x0080 ) return false; // long, Dn or An
+            {
+                const uint32_t quick = dst ? dst : 8;
+                const bool sub = 0 != ( raw & 0x0100 );
+                if ( raw & 8 )
+                    aregs[src] = sub ? aregs[src] - quick : aregs[src] + quick;
+                else
+                    dregs[src].l = sub ? do_sub( dregs[src].l, quick, true, false )
+                                          : do_add( dregs[src].l, quick, true, false );
+            }
+            break;
+        case 6: // bra, bsr, bcc
+        {
+            int16_t displacement = (int8_t)raw;
+            const bool word = displacement == 0;
+            if ( word ) displacement = (int16_t)getui16( pc + 2 );
+            const uint16_t condition = ( raw >> 8 ) & 15;
+            if ( condition == 1 )
+            {
+                push( pc + ( word ? 4 : 2 ) );
+                pc += 2 + displacement;
+            }
+            else if ( check_condition( condition ) ) pc += 2 + displacement;
+            else pc += word ? 4 : 2;
+            return true;
+        }
+        case 7:
+            if ( raw & 0x0100 ) return false;
+            dregs[dst].l = (int8_t)raw;
+            set_nzcv32( dregs[dst].l );
+            break;
+        case 8:
+            if ( ( raw & 0xf1f8 ) != 0x8080 ) return false;
+            dregs[dst].l |= dregs[src].l;
+            set_nzcv32( dregs[dst].l );
+            break;
+        case 9:
+            if ( ( raw & 0xf1f8 ) != 0x9080 ) return false;
+            dregs[dst].l = do_sub( dregs[dst].l, dregs[src].l, true, false );
+            break;
+        case 0xb:
+            if ( ( raw & 0xf1f8 ) != 0xb080 ) return false;
+            do_sub( dregs[dst].l, dregs[src].l, false, false );
+            break;
+        case 0xc:
+            if ( ( raw & 0xf1f8 ) != 0xc080 ) return false;
+            dregs[dst].l &= dregs[src].l;
+            set_nzcv32( dregs[dst].l );
+            break;
+        case 0xd:
+            if ( ( raw & 0xf1f8 ) != 0xd080 ) return false;
+            dregs[dst].l = do_add( dregs[dst].l, dregs[src].l, true, false );
+            break;
+        case 0xe:
+        {
+            if ( ( raw & 0xe0 ) != 0x80 || ( raw & 0x18 ) > 8 ) return false;
+            const unsigned shift = dst ? dst : 8;
+            const uint32_t value = dregs[src].l;
+            const bool arith = ( raw & 8 ) == 0;
+            bool last;
+            uint32_t result;
+            if ( raw & 0x100 )
+            {
+                result = do_lsl( value, 32, shift, last );
+                setflag_v( arith && asl_sign_changed( value, 32, shift ) );
+            }
+            else
+            {
+                result = arith ? do_asr( value, 32, shift, last ) : do_lsr( value, 32, shift, last );
+                setflag_v( false );
+            }
+            dregs[src].l = result;
+            set_nz32( result );
+            setflags_cx( last );
+            break;
+        }
+        default: return false;
+    }
+    pc += 2;
+    return true;
+}
+#endif
+
 uint64_t m68000::run()
 {
     tracer.Trace( "code at pc %x:\n", pc );
@@ -1348,7 +1497,17 @@ uint64_t m68000::run()
         //                          --op_mode---
 
         uint16_t hi4, ea_reg, ea_mode, op_mode, op_size, op_reg;
-        op = getui16( pc );     // 21% of runtime doing this decoding
+        #if defined( NDEBUG ) && !defined( M68_NO_FAST_PATH )
+            uint16_t fetched = getui16( pc );
+            if ( 0 == g_State && execute_fast_instruction( fetched ) )
+            {
+                instructions++;
+                continue;
+            }
+            op = fetched;
+        #else
+            op = getui16( pc );
+        #endif
         hi4 = op;
         ea_reg = hi4 & 7;
         hi4 >>= 3;
