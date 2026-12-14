@@ -376,7 +376,9 @@ original suites' variable timing and date output.
 ### Cross-built nested emulators
 
 With all sibling emulator checkouts and their cross-compilers installed, build
-all six emulators for all six ISAs from the rvos checkout:
+all six emulators for all six ISAs from the rvos checkout. The same command also
+builds the ntvdm (8086 + DOS), ntvcm (Z80 + CP/M) and ntvao (6502 + Apple 1)
+emulators from their sibling checkouts for each ISA:
 
 ```sh
 python3 tools/build-nested-emulators.py -j 4
@@ -385,7 +387,8 @@ python3 tools/build-nested-emulators.py -j 4
 The builder writes `<target-repository>/bin/<inner-emulator>`; 32-bit x86 uses
 `x64os/x32bin/<inner-emulator>` alongside the x64 `bin` directory. m68's startup
 and newlib BSP objects are built privately, without replacing test objects.
-`--target m68` or `--inner rvos` restricts the matrix (both are repeatable).
+`--target m68` or `--inner rvos` restricts the matrix (both are repeatable);
+`--inner` also accepts ntvdm, ntvcm and ntvao.
 `--build-dir PATH` retains objects and logs at a chosen location; the default is
 a fresh temporary directory. `NESTED_<TARGET>_CXX` overrides a target compiler,
 for example `NESTED_RVOS_CXX=/usr/bin/riscv64-linux-gnu-g++`.
