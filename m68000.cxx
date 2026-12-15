@@ -1336,7 +1336,29 @@ struct m68000::fast_flags
 
     void store( uint16_t & sr ) const { sr = (uint16_t) ( ( sr & ~0x1f ) | x | nzvc() ); }
 
-    bool condition( uint16_t c ) const { return 0 != ( 1 & ( condition_table[ c & 0xf ] >> nzvc() ) ); }
+    bool condition( uint16_t c ) const
+    {
+        // Test only the lazy flags each condition needs, without packing NZVC.
+        switch ( c & 0xf )
+        {
+            case 0: return true;
+            case 1: return false;
+            case 2: return 0 != z && 0 == ( cv & 1 ); // hi
+            case 3: return 0 == z || 0 != ( cv & 1 ); // ls
+            case 4: return 0 == ( cv & 1 ); // cc
+            case 5: return 0 != ( cv & 1 ); // cs
+            case 6: return 0 != z; // ne
+            case 7: return 0 == z; // eq
+            case 8: return 0 == ( cv & 2 ); // vc
+            case 9: return 0 != ( cv & 2 ); // vs
+            case 10: return 0 == ( n >> 31 ); // pl
+            case 11: return 0 != ( n >> 31 ); // mi
+            case 12: return ( n >> 31 ) == ( cv >> 1 ); // ge
+            case 13: return ( n >> 31 ) != ( cv >> 1 ); // lt
+            case 14: return 0 != z && ( n >> 31 ) == ( cv >> 1 ); // gt
+            default: return 0 == z || ( n >> 31 ) != ( cv >> 1 ); // le
+        }
+    }
 
     template <typename T> static uint32_t sign_extend( T value )
     {
@@ -1652,10 +1674,23 @@ template <unsigned H> always_inlined bool m68000::fast_group( uint16_t raw, fast
     switch ( H )
     {
         case 0:
-            if ( ( raw & 0xfff8 ) != 0x0280 ) return false; // andi.l #imm,Dn
-            dregs[src].l &= getui32( pc + 2 );
-            f.logic<uint32_t>( dregs[src].l );
-            pc += 4;
+            if ( ( raw & 0xff38 ) == 0x0c00 && 3 != size ) // cmpi.b/.w/.l #imm,Dn
+            {
+                if ( 0 == size )
+                    f.sub<uint8_t>( dregs[src].b, (uint8_t) getui16( pc + 2 ), false );
+                else if ( 1 == size )
+                    f.sub<uint16_t>( dregs[src].w, getui16( pc + 2 ), false );
+                else
+                    f.sub<uint32_t>( dregs[src].l, getui32( pc + 2 ), false );
+                pc += ( 2 == size ) ? 4 : 2;
+            }
+            else if ( ( raw & 0xfff8 ) == 0x0280 ) // andi.l #imm,Dn
+            {
+                dregs[src].l &= getui32( pc + 2 );
+                f.logic<uint32_t>( dregs[src].l );
+                pc += 4;
+            }
+            else return false;
             break;
         case 1: // move.b
             if ( 1 == sm || 1 == opm || !fast_sized<H, uint8_t>( raw, f ) ) return false;

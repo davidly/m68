@@ -206,8 +206,25 @@ def wide_instruction(rng, code):
         emit_word(code, 0x4e5e)  # unlk a6
 
 
-def write_programs(path, count, seed):
+def observe_flags(code, index, condition, word_branch=False):
+    """Exercise Bcc while flags are lazy, then save SR without changing it.
+
+    The conditional save records whether the branch was taken; the unconditional
+    save catches flag errors even if the next generated instruction overwrites CCR.
+    Separate addresses keep all observations alive until the harness hashes memory.
+    """
+    emit_word(code, 0x6000 | condition << 8 | (0 if word_branch else 6))
+    if word_branch:
+        emit_word(code, 8)
+    emit_word(code, 0x40f9)  # move.w SR,abs.l; skipped when the branch is taken
+    emit_long(code, 0x5000 + index * 2)
+    emit_word(code, 0x40f9)
+    emit_long(code, 0x4000 + index * 2)
+
+
+def write_programs(path, count, seed, checkpoints=False):
     rng = random.Random(seed)
+    probes = random.Random(seed ^ 0x68000)  # Preserve the instruction stream with checkpoints enabled.
     with path.open('wb') as f:
         f.write(struct.pack('<I', count))
         for n in range(count):
@@ -224,9 +241,17 @@ def write_programs(path, count, seed):
             status = 0x2000 | rng.randrange(32)
             word(0x44fc)  # Load CCR; this is legal in user and supervisor modes.
             word(status)
-            for _ in range(64):
-                src, dst, kind = rng.randrange(8), rng.randrange(8), rng.randrange(46)
-                if kind >= 23:
+            for index in range(64):
+                src, dst, kind = rng.randrange(8), rng.randrange(8), rng.randrange(47)
+                if kind == 46:  # cmpi.b/.w/.l #imm,Dn
+                    size = rng.randrange(3)
+                    word(0x0c00 | size << 6 | src)
+                    value = rng.choice(EDGES) if rng.randrange(2) else rng.getrandbits(32)
+                    if size == 2:
+                        long(value)
+                    else:
+                        word(value)  # Byte immediates also exercise ignored upper bits.
+                elif kind >= 23:
                     wide_instruction(rng, code)
                 elif kind == 0:
                     word(0x7000 | dst << 9 | rng.randrange(256))  # moveq
@@ -309,12 +334,48 @@ def write_programs(path, count, seed):
                     word(0x4e71)
                     word(0x207c | ar << 9)
                     long(a[ar])
+                if checkpoints:
+                    observe_flags(code, index, probes.choice([0, *range(2, 16)]), bool(index & 1))
             word(0x40f9)  # Save SR without changing condition codes.
             long(0x2800)
             word(0x4e40)  # trap #0 ends the program
             word(0x4e71)  # next fetch is valid when the stop flag is checked
             f.write(struct.pack('<19I', *d, *a, status, int(n % 97 == 0), len(code)))
             f.write(code)
+
+
+def write_flag_cases(path):
+    """Cover every branch condition/CCR combination and CMPI size/edge pair."""
+    programs = []
+
+    def save(code, d, status):
+        code += struct.pack('>HH', 0x4e40, 0x4e71)
+        a = [DATA + i * 0x200 for i in range(7)] + [0xf000]
+        programs.append(struct.pack('<19I', *d, *a, status, 0, len(code)) + code)
+
+    for status in range(32):
+        for condition in [0, *range(2, 16)]:  # Encoding 1 is BSR, not a condition.
+            for word_branch in (False, True):
+                code = bytearray(struct.pack('>HH', 0x44fc, status))
+                observe_flags(code, 0, condition, word_branch)
+                save(code, [0] * 8, status)
+
+    for size in range(3):
+        for left in EDGES:
+            for right in EDGES:
+                for status in (0, 0x1f):  # CMPI must preserve X and replace NZVC.
+                    reg = len(programs) % 8
+                    d = [0xdeadbeef] * 8
+                    d[reg] = left
+                    code = bytearray(struct.pack('>HHH', 0x44fc, status, 0x0c00 | size << 6 | reg))
+                    if size == 2:
+                        emit_long(code, right)
+                    else:
+                        emit_word(code, right)
+                    observe_flags(code, 0, (len(programs) % 14) + 2)
+                    save(code, d, status)
+    path.write_bytes(struct.pack('<I', len(programs)) + b''.join(programs))
+    return len(programs)
 
 
 class FastPathTests(unittest.TestCase):
@@ -324,20 +385,26 @@ class FastPathTests(unittest.TestCase):
             self.skipTest('A native GNU-compatible C++ compiler is required')
         with tempfile.TemporaryDirectory(prefix='m68-fast-path-') as folder:
             folder = Path(folder)
-            programs = folder / 'programs.bin'
-            write_programs(programs, COUNT, SEED)
+            write_programs(folder / 'sequences.bin', COUNT, SEED)
+            write_programs(folder / 'checkpoints.bin', COUNT, SEED, checkpoints=True)
+            flag_count = write_flag_cases(folder / 'flags.bin')
+            corpora = [('sequences', COUNT), ('checkpoints', COUNT), ('flags', flag_count)]
             results = {}
             for name, flags in [('fast', []), ('original', ['-DM68_NO_FAST_PATH'])]:
                 command = compiler + ['-std=c++17', '-O2', '-DNDEBUG', '-DM68', '-fsigned-char', '-I' + str(ROOT),
                                       *flags, str(ROOT / 'tests/fast_path_fuzz.cxx'), '-o', str(folder / name)]
                 built = subprocess.run(command, capture_output=True, text=True, timeout=1800)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
-                result = subprocess.run([str(folder / name), str(programs)], capture_output=True, text=True, timeout=1800)
-                self.assertEqual(result.returncode, 0, name + ': ' + result.stdout[-1000:] + result.stderr[-1000:])
-                results[name] = result.stdout.splitlines()
-                self.assertEqual(len(results[name]), COUNT)
-            differences = [i for i in range(COUNT) if results['fast'][i] != results['original'][i]]
-            self.assertFalse(differences, 'seed %d; first differing programs: %s' % (SEED, differences[:10]))
+                for corpus, count in corpora:
+                    result = subprocess.run([str(folder / name), str(folder / (corpus + '.bin'))],
+                                            capture_output=True, text=True, timeout=1800)
+                    self.assertEqual(result.returncode, 0, name + '/' + corpus + ': ' + result.stdout[-1000:] + result.stderr[-1000:])
+                    results[name, corpus] = result.stdout.splitlines()
+                    self.assertEqual(len(results[name, corpus]), count)
+            for corpus, count in corpora:
+                with self.subTest(corpus=corpus, seed=SEED):
+                    differences = [i for i in range(count) if results['fast', corpus][i] != results['original', corpus][i]]
+                    self.assertFalse(differences, 'seed %d; first differing programs: %s' % (SEED, differences[:10]))
 
 
 if __name__ == '__main__':

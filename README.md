@@ -467,15 +467,20 @@ Release builds run common instructions in a separate loop (`run_fast`) that
 continues until an instruction needs the general decoder, then hands that
 instruction over. It covers moves of every size and addressing mode,
 lea/pea/jmp/jsr, add/sub/cmp/and/or and their address-register and extended
-forms, and most single-operand instructions. With GCC and Clang, each group of
-opcodes ends in its own dispatch. Inside that loop the condition codes live in
+forms, immediate comparisons to data registers, and most single-operand
+instructions. With GCC and Clang, each group of opcodes ends in its own
+dispatch. Inside that loop the condition codes live in
 locals rather than the status register: N and Z stay in the values they come
-from, and sr is updated only when the loop returns to the general decoder.
+from, branches test those lazy flags directly, and sr is updated only when
+the loop returns to the general decoder.
 Traced instructions and debug builds use the original decoder. Define
 `M68_NO_FAST_PATH` (for example, `./mr.sh -DM68_NO_FAST_PATH`) to disable the
 shortcuts. `python3 -m unittest discover -s tests -p test_fast_path.py` compares
 saved randomized programs with and without them, including condition flags,
-memory, branches, tracing, and self-modifying code.
+memory, branches, tracing, and self-modifying code. It runs both uninterrupted
+sequences and matching sequences that record intermediate flags and branch
+outcomes, plus focused cases for every branch condition and CCR combination
+and immediate comparisons of each size at operand boundaries.
 
 On Linux, `./buildgcc-linux.sh` builds GCC 16.2.0, binutils 2.47 and newlib
 4.6.0.20260123 for the original 68000. Install `build-essential curl xz-utils
