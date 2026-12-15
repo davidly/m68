@@ -1,4 +1,5 @@
 """Validate portable host build commands without requiring both host OSes."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,23 +8,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
-def load_tests(loader, tests, pattern):
-    # These cover the POSIX build scripts used on Linux and macOS. On Windows mr.bat builds the emulator instead, so
-    # there is nothing to test here. Without mr.bat, the tests run and fail, since nothing could build the emulator.
-    if os.name == 'nt' and (ROOT/'mr.bat').is_file():
-        return unittest.TestSuite()
-    return tests
-
+@unittest.skipIf(os.name == 'nt', 'Exercises the POSIX host build scripts')
 class HostBuildTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='host build space ')
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root/'tools').mkdir()
-        for name in ['m.sh','mr.sh','tools/build-host.sh']:
+        for name in ['m.sh','mr.sh','tools/build-host.sh','tools/build-host.py']:
             shutil.copy2(ROOT/name, self.root/name)
         # Stand-in SoftFloat sources: sparcos builds compile every .c in both directories.
         for name in ['third_party/softfloat/source/f128_sqrt.c','third_party/softfloat/source/8086-SSE/softfloat_raiseFlags.c']:
@@ -143,5 +139,80 @@ class HostBuildTests(unittest.TestCase):
         result=subprocess.run(command,env=dict(self.env,BUILD_HOST='Darwin'),capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertIn('fake compiler ->',result.stdout)
+
+
+class BuildCommandTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location('build_host', ROOT / 'tools/build-host.py')
+        cls.builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.builder)
+
+    def windows_command(self, mode, variant, kind, env=None):
+        env = dict(env or {})
+        with patch.object(self.builder, 'windows_compiler', return_value=('compiler', kind, env)), \
+                patch.object(self.builder, 'compile_softfloat', return_value=['softfloat-input']) as softfloat, \
+                patch.object(self.builder, 'run') as run, patch('builtins.print'):
+            self.builder.windows_build(mode, variant, ['/extra'], env, ROOT)
+        if variant == 'sparcos':
+            softfloat.assert_called_once_with('compiler', kind, [], ROOT, env)
+        else:
+            softfloat.assert_not_called()
+        run.assert_called_once()
+        return run.call_args.args[0]
+
+    def test_windows_clang_and_mingw_release_flags(self):
+        for kind, libraries in (('clang-msvc', ['-luser32.lib']), ('mingw', ['-static', '-luser32'])):
+            with self.subTest(kind=kind):
+                args = self.windows_command('release', 'sparcos', kind)
+                self.assertTrue({'-DSPARCOS', '-O3', '-DNDEBUG', '-DSPARCOS_SOFTFLOAT',
+                                 'sparcos.cxx', 'sparc.cxx', 'softfloat-input', '/extra'} <= set(args))
+                self.assertNotIn('-DDEBUG', args)
+                self.assertEqual(args[args.index('-o') + 1], 'sparcos.exe')
+                self.assertEqual(args[-len(libraries):], libraries)
+
+    def test_windows_x32_debug_flags_and_custom_output(self):
+        for kind, optimization in (('clang-msvc', '-O2'), ('mingw', '-O3')):
+            with self.subTest(kind=kind):
+                args = self.windows_command('debug', 'x32os', kind, {'OUTPUT': 'custom emulator.exe'})
+                self.assertTrue({'-DX32OS', optimization, '-g', '-DDEBUG', 'x64os.cxx', 'x64.cxx'} <= set(args))
+                self.assertNotIn('-DNDEBUG', args)
+                self.assertEqual(args[args.index('-o') + 1], 'custom emulator.exe')
+
+    def test_windows_msvc_preserves_host_and_mode_flags(self):
+        arm = self.windows_command('release', 'armos', 'msvc', {'VSCMD_ARG_TGT_ARCH': 'arm64'})
+        x64 = self.windows_command('release', 'armos', 'msvc')
+        debug = self.windows_command('debug', 'x32os', 'msvc')
+        self.assertTrue({'/DARMOS', '/DNDEBUG', '/Ox', '/Fearmos.exe', 'user32.lib'} <= set(arm))
+        self.assertNotIn('/jumptablerdata', arm)
+        self.assertIn('/jumptablerdata', x64)
+        self.assertTrue({'/DX32OS', '/DDEBUG', '/Od', '/Z7', '/DEBUG', '/Fex32os.exe'} <= set(debug))
+
+    def test_windows_driver_probe_and_failure(self):
+        for target, kind in (('aarch64-pc-windows-msvc', 'clang-msvc'), ('x86_64-w64-mingw32', 'mingw')):
+            with self.subTest(target=target):
+                with patch.object(self.builder, 'capture', return_value=target), patch.object(self.builder, 'run') as run:
+                    self.assertEqual(self.builder.gnu_windows_kind('compiler', {}), kind)
+                    self.assertIn('-fsyntax-only', run.call_args.args[0])
+                    run.side_effect = subprocess.CalledProcessError(1, 'compiler')
+                    self.assertIsNone(self.builder.gnu_windows_kind('compiler', {}))
+
+    def test_native_launchers_forward_help_and_status_from_another_directory(self):
+        with tempfile.TemporaryDirectory(prefix='host build checkout ') as temp:
+            checkout = Path(temp) / 'checkout with spaces'
+            (checkout / 'tools').mkdir(parents=True)
+            suffix = '.bat' if os.name == 'nt' else '.sh'
+            for name in ('m' + suffix, 'mr' + suffix, 'tools/build-host' + suffix, 'tools/build-host.py'):
+                shutil.copy2(ROOT / name, checkout / name)
+            prefix = ['cmd.exe', '/d', '/c', 'call'] if os.name == 'nt' else []
+            for name in ('m', 'mr'):
+                command = [*prefix, str(checkout / (name + suffix))]
+                result = subprocess.run([*command, '--help'], cwd=temp, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('Variant:', result.stdout)
+                result = subprocess.run([*command, 'invalid'], cwd=temp, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn('Unsupported variant', result.stderr)
+
 
 if __name__=='__main__': unittest.main()
