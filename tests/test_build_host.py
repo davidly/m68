@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -34,6 +35,12 @@ class HostBuildTests(unittest.TestCase):
         cxx.chmod(0o755)
         for name, code in [('uname','echo "$BUILD_HOST"'), ('xcrun','echo "/sdk with spaces"')]:
             p=self.bin/name; p.write_text('#!/bin/bash\n'+code+'\n');p.chmod(0o755)
+        # Apple's /usr/bin/python3 launcher consults SDKROOT and prepends Xcode's
+        # tools to PATH, defeating our SDK and xcrun fixtures. Use this interpreter
+        # directly when the shell launcher invokes python3.
+        python = self.bin/'python3'
+        python.write_text('#!/bin/bash\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
+        python.chmod(0o755)
         self.env=dict(os.environ, PATH=str(self.bin)+os.pathsep+os.environ['PATH'], CXX=str(cxx),
                       BUILD_LOG=str(self.log), BUILD_HOST='Linux',
                       BUILD_MACROS='#define __GNUC__ 14\n#define __x86_64__ 1\n#define __LDBL_MANT_DIG__ 64\n#define __SIZEOF_FLOAT128__ 16')
