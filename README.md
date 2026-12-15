@@ -303,30 +303,29 @@ without comparing historical output. Missing binaries fail by default;
 `--skip-missing` explicitly reports them as skipped. `--timeout SECONDS` limits
 each process and kills its process tree on expiry; the default is unlimited.
 
-The default run also executes the `unit` suite: host Python discovery of all
-`test_*.py` files under `tests`, including instruction, randomized fast-path,
-and runner/build checks. New test modules enter discovery automatically.
-Failures fail the overall command; optional toolchains, platform-specific
-checks, and reference tools retain their individual prerequisite skips.
-The stage runs after the guest regressions under the same checkout lock.
-Diagnostics go to `tests/unit_tests.txt` and `tests/unit_tests.txt.stderr`
-(or beneath `--output-dir`), and status goes to `runall_results.json`.
-These diagnostics have no historical baseline; guest baseline checks are retained.
+The default run also discovers every `tests/test_*.py` module in the `unit`
+suite. Failures fail the overall command; optional dependencies and platform
+checks retain their prerequisite skips. `--suite unit` runs only Python tests;
+`--skip-unit-tests` runs only guest regressions. Both options also work with
+`runall.bat`. Unit diagnostics and status appear under `tests/unit_tests.txt`,
+`tests/unit_tests.txt.stderr`, and `runall_results.json` (or `--output-dir`).
+Unit diagnostics have no
+historical baseline; guest transcripts and baseline checks are retained.
 
-Test modules run in separate Python processes using the same `-j` worker limit
-as guest tests. Methods within each module remain sequential, preserving class
-fixtures. The unit stage starts after guest execution finishes; modules that
-modify shared build artifacts remain exclusive (currently m68's Aztec startup
-checks). Output stays in module order regardless of completion order.
+Audited modules that use isolated fixtures start alongside guest work in the
+same worker pool. New modules stay behind guest execution until audited in
+`guest_safe_modules`. Modules that modify shared artifacts remain isolated;
+m68's Aztec startup tests stay exclusive. Its matrix methods stay together
+because their compiler script writes a shared startup object.
+Selected modules with independent methods are split into separate Python
+processes (`split_modules`); discovery still finds every method automatically,
+and unittest initializes its fixtures in each process. Other modules keep their
+class fixtures together. Reports retain their original order.
 
-Use `./runall.sh --suite unit` for Python tests only, or
-`./runall.sh --skip-unit-tests` for guest regressions only. Explicit guest
-suite/application/optimization filters select guest cases as before.
-The same options work with `runall.bat` and `python3 runall.py`. Unit tests
-use host tools and native emulators regardless of guest emulator selections.
-Randomized checks compile temporary harnesses with a native C++ compiler;
-`M68_FAST_PROGRAMS` controls the random corpus size. Defaults retain
-the full existing coverage.
+`-j` defaults to all CPUs available to the process, respecting CPU affinity
+where supported; `-j N` sets an explicit worker count. Long random-program
+checks compile their fast and reference harnesses concurrently when more than
+one worker is available. Coverage and corpus sizes remain unchanged.
 
 The positional emulator selection is retained, for example `python3 runall.py nested`
 or `python3 runall.py rvos` where supported by the built guest emulators. `native`
@@ -479,6 +478,9 @@ Both launchers work from any current directory and write the named emulator in
 the checkout. Linux links statically by default; use `STATIC=0` for dynamic
 linking. macOS uses the selected SDK and normal system linking. The shared
 `tools/build-host.py` contains the platform and compiler selection. The shell and batch launchers require Python 3.
+
+On macOS and Linux, native builds and C++ unit-test harnesses prefer `clang++`
+when available, falling back to `g++`. An explicit `CXX` takes precedence.
 
 Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
 `CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated

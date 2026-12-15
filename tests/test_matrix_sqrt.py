@@ -4,6 +4,7 @@ import math
 import re
 from pathlib import Path
 import shutil
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -39,10 +40,10 @@ int main() {
                 binary=source.with_suffix('.elf')
             else:
                 env=None
-                compiler=shutil.which('c++')
-                if not compiler: self.skipTest('A native C++ compiler is required')
+                compiler=shlex.split(os.environ.get('CXX', '')) or [shutil.which('clang++') or shutil.which('g++') or '']
+                if not compiler[0]: self.skipTest('A native C++ compiler is required')
                 binary=source.with_suffix('')
-                command=[compiler,'-x','c++','-std=c++14','-O2','-fsanitize=float-cast-overflow',
+                command=compiler+['-x','c++','-std=c++14','-O2','-fsanitize=float-cast-overflow',
                          '-fno-sanitize-recover=all',str(source),'-o',str(binary)]
             p=subprocess.run(command,cwd=ROOT,env=env,capture_output=True,text=True,timeout=120)
             self.assertEqual(p.returncode,0,p.stdout+p.stderr)

@@ -161,8 +161,12 @@ def compile_softfloat(compiler, kind, flags, work, env):
     return ['@' + str(object_list)]
 
 
+def posix_compiler(env):
+    return env.get('CXX') or ('clang++' if shutil.which('clang++', path=env.get('PATH')) else 'g++')
+
+
 def posix_build(host, mode, variant, extra, env, work):
-    compiler = env.get('CXX') or 'g++'
+    compiler = posix_compiler(env)
     output = env.get('OUTPUT') or variant
     cppflags, cxxflags, ldflags, ldlibs = (env.get(name, '').split()
                                          for name in ('CPPFLAGS', 'CXXFLAGS', 'LDFLAGS', 'LDLIBS'))

@@ -130,14 +130,29 @@ class HostBuildTests(unittest.TestCase):
         result,calls=self.invoke(PROBE_EXIT='19');self.assertEqual(result.returncode,19);self.assertEqual(calls,[])
         result,calls=self.invoke(COMPILE_EXIT='23');self.assertEqual(result.returncode,23)
 
+    def test_macos_x86_defaults_to_clang_and_honors_override(self):
+        (self.bin/'clang++').symlink_to('fake compiler')
+        for variant in ['x64os', 'x32os']:
+            for mode in ['debug', 'release']:
+                env=dict(self.env, BUILD_HOST='Darwin', BUILD_MACROS='#define __clang__ 1')
+                env.pop('CXX')
+                command=[str(self.root/'tools/build-host.sh'), mode, 'x64os', variant]
+                result=subprocess.run(command,env=env,capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn('with clang++ ->',result.stdout)
+                result=subprocess.run(command,env=dict(env,CXX=str(self.bin/'fake compiler')),
+                                      capture_output=True,text=True)
+                self.assertEqual(result.returncode,0,result.stderr)
+                self.assertIn('fake compiler ->',result.stdout)
+
     def test_sparcos_macos_uses_default_compiler_and_softfloat(self):
-        # SoftFloat removed the need for GCC's libquadmath, so Apple Clang (g++) is fine.
-        for name in ['g++','g++-14']: (self.bin/name).symlink_to('fake compiler')
+        # SoftFloat supports the preferred Clang compiler without libquadmath.
+        for name in ['clang++','g++','g++-14']: (self.bin/name).symlink_to('fake compiler')
         env=dict(self.env,BUILD_HOST='Darwin',BUILD_MACROS='#define __GNUC__ 4\n#define __clang__ 1');env.pop('CXX')
         command=[str(self.root/'tools/build-host.sh'),'debug','sparcos']
         result=subprocess.run(command,env=env,capture_output=True,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertIn('with g++ ->',result.stdout)
+        self.assertIn('with clang++ ->',result.stdout)
         calls=[json.loads(x)['args'] for x in self.log.read_text().splitlines()];link=calls[-1]
         self.assertNotIn('-lquadmath',link);self.assertIn('-DSPARCOS_SOFTFLOAT',link)
         self.assertEqual(link[link.index('-isysroot')+1],'/sdk with spaces')
@@ -167,6 +182,15 @@ class BuildCommandTests(unittest.TestCase):
             softfloat.assert_not_called()
         run.assert_called_once()
         return run.call_args.args[0]
+
+    def test_posix_compiler_preference_fallback_and_override(self):
+        with patch.object(self.builder.shutil, 'which', return_value='/tools/clang++') as which:
+            self.assertEqual(self.builder.posix_compiler({'PATH':'/tools'}), 'clang++')
+            which.assert_called_once_with('clang++', path='/tools')
+        with patch.object(self.builder.shutil, 'which', return_value=None):
+            self.assertEqual(self.builder.posix_compiler({}), 'g++')
+        with patch.object(self.builder.shutil, 'which', side_effect=AssertionError('override must win')):
+            self.assertEqual(self.builder.posix_compiler({'CXX':'custom compiler'}), 'custom compiler')
 
     def test_windows_clang_and_mingw_release_flags(self):
         for kind, libraries in (('clang-msvc', ['-luser32.lib']), ('mingw', ['-static', '-luser32'])):

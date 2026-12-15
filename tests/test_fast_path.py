@@ -1,4 +1,5 @@
 """Common-instruction shortcuts must match the original 68000 decoder."""
+import concurrent.futures
 import os
 from pathlib import Path
 import random
@@ -380,7 +381,7 @@ def write_flag_cases(path):
 
 class FastPathTests(unittest.TestCase):
     def test_saved_random_programs(self):
-        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('g++') or shutil.which('clang++') or '']
+        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('clang++') or shutil.which('g++') or '']
         if not compiler[0]:
             self.skipTest('A native GNU-compatible C++ compiler is required')
         with tempfile.TemporaryDirectory(prefix='m68-fast-path-') as folder:
@@ -390,7 +391,8 @@ class FastPathTests(unittest.TestCase):
             flag_count = write_flag_cases(folder / 'flags.bin')
             corpora = [('sequences', COUNT), ('checkpoints', COUNT), ('flags', flag_count)]
             results = {}
-            for name, flags in [('fast', []), ('original', ['-DM68_NO_FAST_PATH'])]:
+            def check(item):
+                name, flags = item
                 command = compiler + ['-std=c++17', '-O2', '-DNDEBUG', '-DM68', '-fsigned-char', '-I' + str(ROOT),
                                       *flags, str(ROOT / 'tests/fast_path_fuzz.cxx'), '-o', str(folder / name)]
                 built = subprocess.run(command, capture_output=True, text=True, timeout=1800)
@@ -401,6 +403,9 @@ class FastPathTests(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, name + '/' + corpus + ': ' + result.stdout[-1000:] + result.stderr[-1000:])
                     results[name, corpus] = result.stdout.splitlines()
                     self.assertEqual(len(results[name, corpus]), count)
+            workers = min(2, int(os.environ.get('EMULATOR_TEST_JOBS', str(os.cpu_count() or 1))))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                list(pool.map(check, [('fast', []), ('original', ['-DM68_NO_FAST_PATH'])]))
             for corpus, count in corpora:
                 with self.subTest(corpus=corpus, seed=SEED):
                     differences = [i for i in range(count) if results['fast', corpus][i] != results['original', corpus][i]]

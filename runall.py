@@ -70,6 +70,7 @@ class Case:
     priority: int = 0
     optional: bool = False
     build_hint: str = ''
+    guest_safe: bool = False
 
 
 def words(value):
@@ -138,11 +139,28 @@ def make_cases(profile, root):
                     patterns = [(pattern, 'unittest')]
                 exclusive = segment.get('exclusive_modules', [])
                 for module_pattern, module in patterns:
-                    add(Case(sid + '/' + module, sid, suite.get('cwd', '.'),
-                        [Step(binary=sys.executable, args=['-m', 'unittest', 'discover', '-s', directory,
-                                                          '-p', module_pattern, '-v'], host=True)],
-                        serial=not segment.get('parallel', False) or module in exclusive,
-                        app=module), segment)
+                    selectors = ['']
+                    if module in segment.get('split_modules', []):
+                        # Discover in a child: importing tests must not alter the runner.
+                        listing = ('import unittest,json,sys; '
+                                   's=unittest.defaultTestLoader.discover(sys.argv[1],pattern=sys.argv[2]); '
+                                   'flatten=lambda s: [i for t in s for i in (flatten(t) if isinstance(t,unittest.TestSuite) else [t.id()])]; '
+                                   'print(json.dumps(flatten(s)))')
+                        found = subprocess.run([sys.executable, '-c', listing, directory, module_pattern],
+                                               capture_output=True, text=True)
+                        try:
+                            ids = json.loads(found.stdout) if found.returncode == 0 else []
+                        except ValueError:
+                            ids = []
+                        if ids and all(i.startswith(module + '.') for i in ids): selectors = ids
+                    for selector in selectors:
+                        name = module + ('/' + selector[len(module) + 1:] if selector else '')
+                        arguments = ['-m', 'unittest', 'discover', '-s', directory, '-p', module_pattern, '-v']
+                        if selector: arguments += ['-k', '*' + selector]
+                        add(Case(sid + '/' + name, sid, suite.get('cwd', '.'),
+                            [Step(binary=sys.executable, args=arguments, host=True)],
+                            serial=not segment.get('parallel', False) or module in exclusive,
+                            app=module, guest_safe=module in segment.get('guest_safe_modules', [])), segment)
                 continue
             if kind == 'script':
                 add(Case(sid + '/runall', sid, suite.get('cwd', '.'),
@@ -351,9 +369,9 @@ def elf_compiler(path):
     clang = sorted(set(x for x in comments if re.search(r'\bclang version \d', x)))
     if len(clang) == 1: return clang[0]
     if clang: raise ValueError('Ambiguous guest Clang versions: ' + str(path))
-    gcc = sorted(set(re.search(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)$', x)[1]
-                     for x in comments if re.search(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)$', x)))
-    if len(gcc) == 1: return 'GCC ' + gcc[0]
+    gcc_version = re.compile(r'^GCC: .*? (\d+\.\d+(?:\.\d+)?)(?: \d{8})?$')
+    gcc = {match[1] for comment in comments if (match := gcc_version.fullmatch(comment))}
+    if len(gcc) == 1: return 'GCC ' + next(iter(gcc))
     raise ValueError('Missing or ambiguous guest compiler version: ' + str(path))
 
 
@@ -636,6 +654,7 @@ class Runner:
             return result
         cwd = (self.root / case.cwd).resolve()
         env = dict(os.environ)
+        env['EMULATOR_TEST_JOBS'] = str(getattr(self.args, 'jobs', 1))
         # Legacy compiler build scripts invoke siblings by name. Supply their
         # own directory and an absolute emulator command on both platforms.
         env['PATH'] = str(cwd) + os.pathsep + str(self.root) + os.pathsep + env.get('PATH', '')
@@ -720,8 +739,9 @@ class Runner:
 
 
 def resource_conflict(left, right):
-    """Host modules stay apart from guests; fixture readers may overlap."""
-    if any(s.host for s in left.steps) != any(s.host for s in right.steps):
+    """Only audited host modules overlap guests; fixture readers may overlap."""
+    left_host, right_host = any(s.host for s in left.steps), any(s.host for s in right.steps)
+    if left_host != right_host and not (left.guest_safe if left_host else right.guest_safe):
         return True
     return bool(set(left.writes).intersection(right.reads + right.writes) or
                 set(right.writes).intersection(left.reads))
@@ -887,6 +907,13 @@ def positive(value):
     return n
 
 
+def available_cpus():
+    count = getattr(os, 'process_cpu_count', lambda: None)()
+    if count: return count
+    try: return len(os.sched_getaffinity(0)) or 1
+    except (AttributeError, OSError): return os.cpu_count() or 1
+
+
 def main(argv=None, root=None):
     root = Path(root or Path(__file__).resolve().parent).resolve()
     config = json.loads((root / 'test_suites.json').read_text())
@@ -895,7 +922,8 @@ def main(argv=None, root=None):
     parser.add_argument('--outer', choices=list(HOST_FOLDERS), help='Run this suite through OUTER and its bin/<inner> guest (x32os uses x32bin)')
     parser.add_argument('--variant', choices=[*config['profiles'], 'all'], default=config['default'],
                         help='Test profile; all runs every profile at once, sharing workers and fixtures')
-    parser.add_argument('-j', '--jobs', type=positive, default=min(8, os.cpu_count() or 1))
+    parser.add_argument('-j', '--jobs', type=positive, default=available_cpus(),
+                        help='Concurrent jobs (default: all CPUs available to this process)')
     parser.add_argument('--timeout', type=float, default=0, help='Seconds per process; 0 preserves unlimited legacy runs')
     parser.add_argument('--suite', action='append', help='Select a suite (repeatable); --list shows available tests')
     parser.add_argument('--only', action='append', help='App name or test-name glob (repeatable)')
@@ -1007,13 +1035,15 @@ def run_profile(root, args, variant, profile, cases, all_cases, runner, schedule
     results, comparisons = [], []
     run_stamp = datetime.datetime.now().astimezone().isoformat()
     combined = None
-    if profile.get('scheduling', {}).get('combine_outputs', False):
-        # Audited early suites run before directory readers that must
-        # see their completed filesystem state. Host modules run afterward,
-        # so their parallel jobs never overlap guest filesystem fixtures.
-        early = profile['scheduling'].get('start_first_suites', [])
-        execution_cases = sorted([c for c in cases if not any(s.host for s in c.steps)], key=lambda c: early.index(c.suite)
-                                 if c.suite in early else len(early))
+    if profile.get('scheduling', {}).get('combine_outputs', False) or any(c.guest_safe for c in cases):
+        # Isolated host work starts early; unaudited modules stay behind guests.
+        # Existing fixture conflicts and exclusive barriers apply to both kinds.
+        early = profile.get('scheduling', {}).get('start_first_suites', [])
+        def order(case):
+            if any(step.host for step in case.steps):
+                return -1 if case.guest_safe else len(early) + 1
+            return early.index(case.suite) if case.suite in early else len(early)
+        execution_cases = sorted(cases, key=order)
         combined = execute(execution_cases, runner, args.jobs, scheduler=scheduler, label=label)
         by_name = {r['name']: r for r in combined}
         combined = [by_name[c.name] for c in cases if c.name in by_name]
@@ -1021,7 +1051,7 @@ def run_profile(root, args, variant, profile, cases, all_cases, runner, schedule
         chosen = [c for c in cases if c.suite in output['suites']]
         if not chosen: continue
         stamp = run_stamp if combined is not None else datetime.datetime.now().astimezone().isoformat()
-        if combined is None or any(step.host for c in chosen for step in c.steps):
+        if combined is None:
             group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases),
                             scheduler=scheduler, label=label)
         else:

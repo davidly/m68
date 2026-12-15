@@ -401,6 +401,25 @@
               "parallel": true,
               "exclusive_modules": [
                 "test_aztec_startup"
+              ],
+              "guest_safe_modules": [
+                "test_build_host",
+                "test_c_builds",
+                "test_cpm_exit",
+                "test_ddt",
+                "test_elfto68k_baseline",
+                "test_elfto68k_builds",
+                "test_elfto68k_runner",
+                "test_fast_path",
+                "test_ieee_runtime",
+                "test_matrix_sqrt",
+                "test_nested_clone",
+                "test_runall",
+                "test_toolchain"
+              ],
+              "split_modules": [
+                "test_nested_clone",
+                "test_ieee_runtime"
               ]
             }
           ]
@@ -571,6 +590,9 @@
           ],
           "aztec52": [
             "aztec68k_5.2a/tests"
+          ],
+          "test_matrix_sqrt": [
+            "c_tests/m68start.o"
           ]
         },
         "parallel_apps": [
@@ -590,7 +612,14 @@
           "elfto68k",
           "aztec",
           "aztec52"
-        ]
+        ],
+        "priorities": {
+          "test_fast_tier": 100,
+          "test_fast_path": 100,
+          "test_compiler_instructions": 100,
+          "test_integer_decode": 100,
+          "test_matrix_sqrt": 100
+        }
       }
     }
   }
