@@ -1313,62 +1313,427 @@ void m68000::unhandled()
 } //unhandled
 
 #if defined( NDEBUG ) && !defined( M68_NO_FAST_PATH )
-// Handle common instructions before the general decoder extracts all opcode fields.
-// Return false without changing state for anything left to that decoder. The caller
-// only enters here when tracing and pending traps/stops are inactive.
-always_inlined bool m68000::execute_fast_instruction( uint16_t raw )
+// Condition codes while run_fast runs. run_fast keeps these in a local the compiler can hold
+// in registers, so instructions don't each wait on the previous one's read-modify-write of sr.
+// C and V are computed as bits; N and Z are left in the values they come from. sr is updated
+// only when run_fast returns or an instruction needs it.
+struct m68000::fast_flags
+{
+    uint32_t n;  // N is bit 31
+    uint32_t z;  // Z is set when this is 0
+    uint32_t cv; // V in bit 1, C in bit 0
+    uint32_t x;  // X in its sr position (0x10)
+
+    void load( uint16_t sr )
+    {
+        n = ( sr & 8 ) ? 0x80000000 : 0;
+        z = ( sr & 4 ) ? 0 : 1;
+        cv = sr & 3;
+        x = sr & 0x10;
+    }
+
+    uint32_t nzvc() const { return ( ( n >> 31 ) << 3 ) | ( ( 0 == z ) ? 4 : 0 ) | cv; }
+
+    void store( uint16_t & sr ) const { sr = (uint16_t) ( ( sr & ~0x1f ) | x | nzvc() ); }
+
+    bool condition( uint16_t c ) const { return 0 != ( 1 & ( condition_table[ c & 0xf ] >> nzvc() ) ); }
+
+    template <typename T> static uint32_t sign_extend( T value )
+    {
+        return ( 1 == sizeof( T ) ) ? (uint32_t) (int32_t) (int8_t) value : ( 2 == sizeof( T ) ) ? (uint32_t) (int32_t) (int16_t) value : (uint32_t) value;
+    }
+
+    template <typename T> void logic( T value ) // V and C cleared; X unchanged
+    {
+        n = sign_extend<T>( value );
+        z = value;
+        cv = 0;
+    }
+
+    template <typename T> T add( T left, T right ) // also sets X
+    {
+        const T result = (T) ( left + right );
+        const uint32_t carry = ( result < left );
+        const uint32_t overflow = sign_extend<T>( (T) ( ~( left ^ right ) & ( left ^ result ) ) ) >> 31;
+        n = sign_extend<T>( result );
+        z = result;
+        cv = ( overflow << 1 ) | carry;
+        x = carry << 4;
+        return result;
+    }
+
+    template <typename T> T sub( T left, T right, bool setx ) // cmp leaves X alone
+    {
+        const T result = (T) ( left - right );
+        const uint32_t borrow = ( left < right );
+        const uint32_t overflow = sign_extend<T>( (T) ( ( left ^ right ) & ( left ^ result ) ) ) >> 31;
+        n = sign_extend<T>( result );
+        z = result;
+        cv = ( overflow << 1 ) | borrow;
+        if ( setx )
+            x = borrow << 4;
+        return result;
+    }
+
+    template <typename T> T addx( T left, T right ) // Z is cleared if the result is non-zero, otherwise unchanged
+    {
+        const T in = (T) ( x >> 4 );
+        const T result = (T) ( left + right + in );
+        const uint32_t carry = in ? ( result <= left ) : ( result < left );
+        const uint32_t overflow = sign_extend<T>( (T) ( ~( left ^ right ) & ( left ^ result ) ) ) >> 31;
+        n = sign_extend<T>( result );
+        z |= result;
+        cv = ( overflow << 1 ) | carry;
+        x = carry << 4;
+        return result;
+    }
+
+    template <typename T> T subx( T left, T right )
+    {
+        const T in = (T) ( x >> 4 );
+        const T result = (T) ( left - right - in );
+        const uint32_t borrow = in ? ( left <= right ) : ( left < right );
+        const uint32_t overflow = sign_extend<T>( (T) ( ( left ^ right ) & ( left ^ result ) ) ) >> 31;
+        n = sign_extend<T>( result );
+        z |= result;
+        cv = ( overflow << 1 ) | borrow;
+        x = borrow << 4;
+        return result;
+    }
+
+    void shift( uint32_t result, bool overflow, bool last ) // a 32-bit shift by 1-8 bits
+    {
+        n = result;
+        z = result;
+        cv = ( (uint32_t) overflow << 1 ) | (uint32_t) last;
+        x = (uint32_t) last << 4;
+    }
+};
+
+// Sized helpers for the fast path. sizeof( T ) is a compile-time constant, so each folds to one access.
+
+template <typename T> always_inlined T m68000::fast_read( uint16_t mode, uint16_t reg )
+{
+    const uint16_t size = ( 1 == sizeof( T ) ) ? 0 : ( 2 == sizeof( T ) ) ? 1 : 2;
+    const uint32_t ea = effective_address( mode, reg, size );
+    if ( 1 == sizeof( T ) )
+        return (T) effective_value8( mode, reg, ea );
+    if ( 2 == sizeof( T ) )
+        return (T) effective_value16( mode, reg, ea );
+    return (T) effective_value32( mode, reg, ea );
+} //fast_read
+
+template <typename T> always_inlined T m68000::fast_load( uint32_t address )
+{
+    if ( 1 == sizeof( T ) )
+        return (T) getui8( address );
+    if ( 2 == sizeof( T ) )
+        return (T) getui16( address );
+    return (T) getui32( address );
+} //fast_load
+
+template <typename T> always_inlined void m68000::fast_store( uint32_t address, T value )
+{
+    if ( 1 == sizeof( T ) )
+        setui8( address, (uint8_t) value );
+    else if ( 2 == sizeof( T ) )
+        setui16( address, (uint16_t) value );
+    else
+        setui32( address, (uint32_t) value );
+} //fast_store
+
+template <typename T> always_inlined T m68000::fast_dreg( uint16_t reg )
+{
+    if ( 1 == sizeof( T ) )
+        return (T) dregs[ reg ].b;
+    if ( 2 == sizeof( T ) )
+        return (T) dregs[ reg ].w;
+    return (T) dregs[ reg ].l;
+} //fast_dreg
+
+template <typename T> always_inlined void m68000::fast_set_dreg( uint16_t reg, T value ) // upper bits are unchanged
+{
+    if ( 1 == sizeof( T ) )
+        dregs[ reg ].b = (uint8_t) value;
+    else if ( 2 == sizeof( T ) )
+        dregs[ reg ].w = (uint16_t) value;
+    else
+        dregs[ reg ].l = (uint32_t) value;
+} //fast_set_dreg
+
+// Instructions whose operand size is T. The caller has already rejected size 3 encodings and the
+// forms below that it leaves to the general decoder. Returns false before changing any state
+// except op, which the general decoder sets again.
+
+template <unsigned H, typename T> always_inlined bool m68000::fast_sized( uint16_t raw, fast_flags & f )
+{
+    const uint16_t reg = raw & 7, mode = ( raw >> 3 ) & 7, opm = ( raw >> 6 ) & 7, dn = ( raw >> 9 ) & 7;
+    const uint16_t size = ( 1 == sizeof( T ) ) ? 0 : ( 2 == sizeof( T ) ) ? 1 : 2;
+    const bool readable = ( 7 != mode ) || ( reg <= 4 );          // mode 7 registers 5-7 don't exist
+    const bool alterable = ( mode >= 2 ) && ( 7 != mode || reg <= 1 ); // alterable memory
+    fast_note_op( raw, mode, reg, f );
+
+    switch ( H )
+    {
+        case 1: case 2: case 3: // move / movea; the caller rejects movea.b and An sources for move.b
+        {
+            if ( !readable || ( 7 == opm && dn > 1 ) )
+                return false;
+            fast_note_op( raw, opm, dn, f );
+            const T value = fast_read<T>( mode, reg );
+            if ( 1 == opm )
+                aregs[ dn ] = ( 2 == sizeof( T ) ) ? (uint32_t) (int16_t) value : (uint32_t) value;
+            else
+            {
+                if ( 0 == opm )
+                    fast_set_dreg<T>( dn, value );
+                else
+                    fast_store<T>( effective_address( opm, dn, size ), value );
+                f.logic<T>( value );
+            }
+            return true;
+        }
+        case 4: // the caller passes only clr, neg, not and tst
+        {
+            const uint16_t kind = ( raw >> 8 ) & 15;
+            if ( 0xa == kind ) // tst
+            {
+                if ( !readable )
+                    return false;
+                f.logic<T>( fast_read<T>( mode, reg ) );
+            }
+            else if ( 2 == kind ) // clr
+            {
+                if ( 0 == mode )
+                    fast_set_dreg<T>( reg, 0 );
+                else if ( alterable )
+                    fast_store<T>( effective_address( mode, reg, size ), 0 );
+                else
+                    return false;
+                f.logic<T>( 0 );
+            }
+            else if ( 0 != mode )
+                return false;
+            else if ( 4 == kind ) // neg Dn
+                fast_set_dreg<T>( reg, f.sub<T>( 0, fast_dreg<T>( reg ), true ) );
+            else // not Dn
+            {
+                const T value = (T) ~fast_dreg<T>( reg );
+                fast_set_dreg<T>( reg, value );
+                f.logic<T>( value );
+            }
+            return true;
+        }
+        case 5: // addq / subq
+        {
+            const T data = (T) ( dn ? dn : 8 );
+            const bool sub = 0 != ( raw & 0x100 );
+            if ( 0 == mode )
+            {
+                const T value = fast_dreg<T>( reg );
+                fast_set_dreg<T>( reg, sub ? f.sub<T>( value, data, true ) : f.add<T>( value, data ) );
+            }
+            else if ( 1 == mode ) // all 32 bits and no flags whatever the size
+                aregs[ reg ] = sub ? aregs[ reg ] - (uint32_t) data : aregs[ reg ] + (uint32_t) data;
+            else if ( alterable )
+            {
+                const uint32_t address = effective_address( mode, reg, size );
+                const T value = fast_load<T>( address );
+                fast_store<T>( address, sub ? f.sub<T>( value, data, true ) : f.add<T>( value, data ) );
+            }
+            else
+                return false;
+            return true;
+        }
+        case 8: case 0xc: // or / and <ea>,Dn
+        {
+            if ( !readable || 1 == mode )
+                return false;
+            const T value = fast_read<T>( mode, reg );
+            const T result = ( 8 == H ) ? (T) ( fast_dreg<T>( dn ) | value ) : (T) ( fast_dreg<T>( dn ) & value );
+            fast_set_dreg<T>( dn, result );
+            f.logic<T>( result );
+            return true;
+        }
+        case 9: case 0xd: // sub / add; the caller rejects -(Ay),-(Ax) subx and addx
+        {
+            const bool add = ( 0xd == H );
+            if ( opm <= 2 ) // <ea> op Dn => Dn
+            {
+                if ( !readable )
+                    return false;
+                const T value = fast_read<T>( mode, reg );
+                const T d = fast_dreg<T>( dn );
+                fast_set_dreg<T>( dn, add ? f.add<T>( d, value ) : f.sub<T>( d, value, true ) );
+            }
+            else if ( 0 == mode ) // addx / subx Dy,Dx
+            {
+                const T d = fast_dreg<T>( dn ), s = fast_dreg<T>( reg );
+                fast_set_dreg<T>( dn, add ? f.addx<T>( d, s ) : f.subx<T>( d, s ) );
+            }
+            else if ( alterable ) // Dn op <ea> => <ea>
+            {
+                const uint32_t address = effective_address( mode, reg, size );
+                const T value = fast_load<T>( address ), d = fast_dreg<T>( dn );
+                fast_store<T>( address, add ? f.add<T>( value, d ) : f.sub<T>( value, d, true ) );
+            }
+            else
+                return false;
+            return true;
+        }
+        case 0xb: // cmp <ea>,Dn
+        {
+            if ( !readable )
+                return false;
+            const T value = fast_read<T>( mode, reg );
+            f.sub<T>( fast_dreg<T>( dn ), value, false );
+            return true;
+        }
+        default: // groups that don't use sized forms
+            break;
+    }
+    return false;
+} //fast_sized
+
+template <unsigned H> always_inlined bool m68000::fast_sized( uint16_t size, uint16_t raw, fast_flags & f )
+{
+    if ( 0 == size )
+        return fast_sized<H, uint8_t>( raw, f );
+    if ( 1 == size )
+        return fast_sized<H, uint16_t>( raw, f );
+    return fast_sized<H, uint32_t>( raw, f );
+} //fast_sized
+
+// unhandled() reports op and may take a trap that pushes sr if an index extension word isn't
+// a 68000 one, so note the opcode and condition codes whenever an operand might have one
+always_inlined void m68000::fast_note_op( uint16_t raw, uint16_t mode, uint16_t reg, fast_flags & f )
+{
+    if ( 6 == mode || ( 7 == mode && 3 == reg ) )
+    {
+        op = raw;
+        f.store( sr );
+    }
+} //fast_note_op
+
+// lea / pea / jmp / jsr operands
+always_inlined bool m68000::fast_control( uint16_t raw, fast_flags & f )
+{
+    const uint16_t reg = raw & 7, mode = ( raw >> 3 ) & 7;
+    if ( !( 2 == mode || mode >= 5 ) || ( 7 == mode && reg > 3 ) )
+        return false;
+    fast_note_op( raw, mode, reg, f );
+    return true;
+} //fast_control
+
+// adda / suba / cmpa source: a word is sign-extended
+always_inlined bool m68000::fast_address_source( uint16_t raw, uint32_t & value, fast_flags & f )
+{
+    const uint16_t reg = raw & 7, mode = ( raw >> 3 ) & 7;
+    if ( 7 == mode && reg > 4 )
+        return false;
+    fast_note_op( raw, mode, reg, f );
+    if ( raw & 0x100 )
+        value = fast_read<uint32_t>( mode, reg );
+    else
+        value = (uint32_t) (int16_t) fast_read<uint16_t>( mode, reg );
+    return true;
+} //fast_address_source
+
+// Handle common instructions whose top 4 bits are H before the general decoder extracts
+// all opcode fields. Return false without changing state for anything left to that decoder.
+template <unsigned H> always_inlined bool m68000::fast_group( uint16_t raw, fast_flags & f )
 {
     const uint16_t src = raw & 7;
+    const uint16_t sm = ( raw >> 3 ) & 7;
+    const uint16_t opm = ( raw >> 6 ) & 7;
+    const uint16_t size = opm & 3;
     const uint16_t dst = ( raw >> 9 ) & 7;
-    switch ( raw >> 12 )
+
+    switch ( H )
     {
         case 0:
             if ( ( raw & 0xfff8 ) != 0x0280 ) return false; // andi.l #imm,Dn
             dregs[src].l &= getui32( pc + 2 );
-            set_nzcv32( dregs[src].l );
+            f.logic<uint32_t>( dregs[src].l );
             pc += 4;
             break;
-        case 2: // move.l / movea.l, leaving indexed/absolute operands to the decoder
-        {
-            const uint16_t sm = ( raw >> 3 ) & 7, dm = ( raw >> 6 ) & 7;
-            if ( ( sm >= 6 && !( sm == 7 && src == 4 ) ) || dm >= 6 ) return false;
-            const uint32_t ea = effective_address( sm, src, 2 );
-            const uint32_t value = effective_value32( sm, src, ea );
-            if ( dm == 0 ) dregs[dst].l = value;
-            else if ( dm == 1 ) aregs[dst] = value;
-            else setui32( effective_address( dm, dst, 2 ), value );
-            if ( dm != 1 ) set_nzcv32( value );
+        case 1: // move.b
+            if ( 1 == sm || 1 == opm || !fast_sized<H, uint8_t>( raw, f ) ) return false;
             break;
-        }
+        case 2: // move.l / movea.l
+            if ( !fast_sized<H, uint32_t>( raw, f ) ) return false;
+            break;
+        case 3: // move.w / movea.w
+            if ( !fast_sized<H, uint16_t>( raw, f ) ) return false;
+            break;
         case 4:
+        {
+            const uint16_t kind = ( raw >> 8 ) & 15;
             if ( ( raw & 0xfff8 ) == 0x4840 ) // swap Dn
             {
                 uint32_t value = dregs[src].l;
                 value = ( value << 16 ) | ( value >> 16 );
                 dregs[src].l = value;
-                set_nzcv32( value );
-            }
-            else if ( ( raw & 0xff38 ) == 0x4200 && ( ( raw >> 6 ) & 3 ) != 3 ) // clr Dn
-            {
-                const unsigned size = ( raw >> 6 ) & 3;
-                if ( size == 0 ) dregs[src].b = 0;
-                else if ( size == 1 ) dregs[src].w = 0;
-                else dregs[src].l = 0;
-                sr = (uint16_t)( ( sr & 0xfff0 ) | 4 );
-            }
-            else if ( ( raw & 0xfff8 ) == 0x4a80 ) set_nzcv32( dregs[src].l ); // tst.l Dn
-            else if ( ( raw & 0xfff8 ) == 0x4ed0 ) // jmp (An)
-            {
-                pc = aregs[src];
-                return true;
+                f.logic<uint32_t>( value );
             }
             else if ( raw == 0x4e75 ) // rts
             {
                 pc = pop();
                 return true;
             }
+            else if ( ( raw & 0xffc0 ) == 0x4e80 ) // jsr
+            {
+                if ( !fast_control( raw, f ) ) return false;
+                const uint32_t target = effective_address( sm, src, 2 );
+                push( pc + 2 );
+                pc = target;
+                return true;
+            }
+            else if ( ( raw & 0xffc0 ) == 0x4ec0 ) // jmp
+            {
+                if ( !fast_control( raw, f ) ) return false;
+                pc = effective_address( sm, src, 2 );
+                return true;
+            }
+            else if ( ( raw & 0xf1c0 ) == 0x41c0 ) // lea
+            {
+                if ( !fast_control( raw, f ) ) return false;
+                aregs[dst] = effective_address( sm, src, 2 );
+            }
+            else if ( ( raw & 0xffc0 ) == 0x4840 ) // pea
+            {
+                if ( !fast_control( raw, f ) ) return false;
+                push( effective_address( sm, src, 2 ) );
+            }
+            else if ( ( raw & 0xfff8 ) == 0x4e50 ) // link
+            {
+                push( aregs[src] );
+                aregs[src] = aregs[7];
+                pc += 2;
+                aregs[7] += (int32_t) (int16_t) getui16( pc );
+            }
+            else if ( ( raw & 0xfff8 ) == 0x4e58 ) // unlk
+            {
+                aregs[7] = aregs[src];
+                aregs[src] = pop();
+            }
+            else if ( ( raw & 0xfff8 ) == 0x4880 ) // ext.w
+            {
+                dregs[src].w = (int8_t) dregs[src].b;
+                f.logic<uint16_t>( dregs[src].w );
+            }
+            else if ( ( raw & 0xfff8 ) == 0x48c0 ) // ext.l
+            {
+                dregs[src].l = (int16_t) dregs[src].w;
+                f.logic<uint32_t>( dregs[src].l );
+            }
+            else if ( 3 != size && ( 2 == kind || 4 == kind || 6 == kind || 0xa == kind ) ) // clr, neg, not, tst
+            {
+                if ( !fast_sized<H>( size, raw, f ) ) return false;
+            }
             else return false;
             break;
+        }
         case 5:
             if ( ( raw & 0xfff8 ) == 0x51c8 ) // dbra Dn,disp
             {
@@ -1378,16 +1743,7 @@ always_inlined bool m68000::execute_fast_instruction( uint16_t raw )
                 else pc += 2;
                 return true;
             }
-            if ( ( raw & 0x00f0 ) != 0x0080 ) return false; // long, Dn or An
-            {
-                const uint32_t quick = dst ? dst : 8;
-                const bool sub = 0 != ( raw & 0x0100 );
-                if ( raw & 8 )
-                    aregs[src] = sub ? aregs[src] - quick : aregs[src] + quick;
-                else
-                    dregs[src].l = sub ? do_sub( dregs[src].l, quick, true, false )
-                                          : do_add( dregs[src].l, quick, true, false );
-            }
+            if ( 3 == size || !fast_sized<H>( size, raw, f ) ) return false; // addq / subq
             break;
         case 6: // bra, bsr, bcc
         {
@@ -1400,36 +1756,46 @@ always_inlined bool m68000::execute_fast_instruction( uint16_t raw )
                 push( pc + ( word ? 4 : 2 ) );
                 pc += 2 + displacement;
             }
-            else if ( check_condition( condition ) ) pc += 2 + displacement;
+            else if ( f.condition( condition ) ) pc += 2 + displacement;
             else pc += word ? 4 : 2;
             return true;
         }
         case 7:
             if ( raw & 0x0100 ) return false;
             dregs[dst].l = (int8_t)raw;
-            set_nzcv32( dregs[dst].l );
+            f.logic<uint32_t>( dregs[dst].l );
             break;
-        case 8:
-            if ( ( raw & 0xf1f8 ) != 0x8080 ) return false;
-            dregs[dst].l |= dregs[src].l;
-            set_nzcv32( dregs[dst].l );
+        case 8: // or <ea>,Dn
+        case 0xc: // and <ea>,Dn / exg
+            if ( opm <= 2 )
+            {
+                if ( !fast_sized<H>( size, raw, f ) ) return false;
+            }
+            else if ( 0xc != H ) return false;
+            else if ( 5 == opm && 0 == sm ) std::swap( dregs[dst].l, dregs[src].l );
+            else if ( 5 == opm && 1 == sm ) std::swap( aregs[dst], aregs[src] );
+            else if ( 6 == opm && 1 == sm ) std::swap( dregs[dst].l, aregs[src] );
+            else return false;
             break;
-        case 9:
-            if ( ( raw & 0xf1f8 ) != 0x9080 ) return false;
-            dregs[dst].l = do_sub( dregs[dst].l, dregs[src].l, true, false );
+        case 9: // sub / subx / suba
+        case 0xd: // add / addx / adda
+            if ( 3 == size )
+            {
+                uint32_t value;
+                if ( !fast_address_source( raw, value, f ) ) return false;
+                if ( 0xd == H ) aregs[dst] += value;
+                else aregs[dst] -= value;
+            }
+            else if ( ( opm >= 4 && 1 == sm ) || !fast_sized<H>( size, raw, f ) ) return false;
             break;
-        case 0xb:
-            if ( ( raw & 0xf1f8 ) != 0xb080 ) return false;
-            do_sub( dregs[dst].l, dregs[src].l, false, false );
-            break;
-        case 0xc:
-            if ( ( raw & 0xf1f8 ) != 0xc080 ) return false;
-            dregs[dst].l &= dregs[src].l;
-            set_nzcv32( dregs[dst].l );
-            break;
-        case 0xd:
-            if ( ( raw & 0xf1f8 ) != 0xd080 ) return false;
-            dregs[dst].l = do_add( dregs[dst].l, dregs[src].l, true, false );
+        case 0xb: // cmp / cmpa, leaving eor and cmpm to the decoder
+            if ( 3 == size )
+            {
+                uint32_t value;
+                if ( !fast_address_source( raw, value, f ) ) return false;
+                f.sub<uint32_t>( aregs[dst], value, false );
+            }
+            else if ( opm > 2 || !fast_sized<H>( size, raw, f ) ) return false;
             break;
         case 0xe:
         {
@@ -1439,19 +1805,16 @@ always_inlined bool m68000::execute_fast_instruction( uint16_t raw )
             const bool arith = ( raw & 8 ) == 0;
             bool last;
             uint32_t result;
+            bool overflow = false;
             if ( raw & 0x100 )
             {
                 result = do_lsl( value, 32, shift, last );
-                setflag_v( arith && asl_sign_changed( value, 32, shift ) );
+                overflow = arith && asl_sign_changed( value, 32, shift );
             }
             else
-            {
                 result = arith ? do_asr( value, 32, shift, last ) : do_lsr( value, 32, shift, last );
-                setflag_v( false );
-            }
             dregs[src].l = result;
-            set_nz32( result );
-            setflags_cx( last );
+            f.shift( result, overflow, last );
             break;
         }
         default: return false;
@@ -1459,6 +1822,64 @@ always_inlined bool m68000::execute_fast_instruction( uint16_t raw )
     pc += 2;
     return true;
 }
+#endif
+
+#if defined( NDEBUG ) && !defined( M68_NO_FAST_PATH )
+// Run instructions until one needs the general decoder, then return its opcode. The caller
+// only enters here when tracing and pending traps/stops are inactive. This is kept out of
+// run() so the compiler allocates registers for this small loop on its own, and with GNU
+// compilers each group ends with its own dispatch so the branch predictor sees which group
+// usually follows which.
+not_inlined uint16_t m68000::run_fast( uint64_t & instructions )
+{
+    uint64_t count = 0;
+    uint16_t raw = getui16( pc );
+    fast_flags f;
+    f.load( sr );
+
+#if defined( __GNUC__ )
+    static const void * const groups[ 16 ] = { &&g0, &&g1, &&g2, &&g3, &&g4, &&g5, &&g6, &&g7,
+                                               &&g8, &&g9, &&g10, &&g11, &&g12, &&g13, &&g14, &&g15 };
+    #define FAST_GROUP( n ) g##n: if ( !fast_group<n>( raw, f ) ) goto done; \
+                            count++; raw = getui16( pc ); goto *groups[ raw >> 12 ];
+    goto *groups[ raw >> 12 ];
+    FAST_GROUP( 0 ) FAST_GROUP( 1 ) FAST_GROUP( 2 ) FAST_GROUP( 3 ) FAST_GROUP( 4 ) FAST_GROUP( 5 ) FAST_GROUP( 6 ) FAST_GROUP( 7 )
+    FAST_GROUP( 8 ) FAST_GROUP( 9 ) FAST_GROUP( 10 ) FAST_GROUP( 11 ) FAST_GROUP( 12 ) FAST_GROUP( 13 ) FAST_GROUP( 14 ) FAST_GROUP( 15 )
+    #undef FAST_GROUP
+done:
+#else
+    for ( ;; )
+    {
+        bool handled;
+        switch ( raw >> 12 )
+        {
+            case 0: handled = fast_group<0>( raw, f ); break;
+            case 1: handled = fast_group<1>( raw, f ); break;
+            case 2: handled = fast_group<2>( raw, f ); break;
+            case 3: handled = fast_group<3>( raw, f ); break;
+            case 4: handled = fast_group<4>( raw, f ); break;
+            case 5: handled = fast_group<5>( raw, f ); break;
+            case 6: handled = fast_group<6>( raw, f ); break;
+            case 7: handled = fast_group<7>( raw, f ); break;
+            case 8: handled = fast_group<8>( raw, f ); break;
+            case 9: handled = fast_group<9>( raw, f ); break;
+            case 0xb: handled = fast_group<0xb>( raw, f ); break;
+            case 0xc: handled = fast_group<0xc>( raw, f ); break;
+            case 0xd: handled = fast_group<0xd>( raw, f ); break;
+            case 0xe: handled = fast_group<0xe>( raw, f ); break;
+            default: handled = false; break; // a-line and f-line traps
+        }
+        if ( !handled )
+            break;
+        count++;
+        raw = getui16( pc );
+    }
+#endif
+
+    f.store( sr );
+    instructions += count;
+    return raw;
+} //run_fast
 #endif
 
 uint64_t m68000::run()
@@ -1498,13 +1919,9 @@ uint64_t m68000::run()
 
         uint16_t hi4, ea_reg, ea_mode, op_mode, op_size, op_reg;
         #if defined( NDEBUG ) && !defined( M68_NO_FAST_PATH )
-            uint16_t fetched = getui16( pc );
-            if ( 0 == g_State && execute_fast_instruction( fetched ) )
-            {
-                instructions++;
-                continue;
-            }
-            op = fetched;
+            // Only the general decoder changes g_State (traps, syscalls, SR writes), so run_fast
+            // keeps going until an instruction needs that decoder, then returns its opcode.
+            op = ( 0 == g_State ) ? run_fast( instructions ) : getui16( pc );
         #else
             op = getui16( pc );
         #endif

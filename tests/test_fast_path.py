@@ -16,6 +16,196 @@ EDGES = [0, 1, 2, 7, 8, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff,
          0x7fffffff, 0x80000000, 0xffffffff, 0xffffff00, 0xffff0000]
 
 
+CODE = 0x1000  # programs load here
+DATA = 0x3000  # memory operands stay in 0x3000-0x3fff, away from the code
+
+
+def emit_word(code, value):
+    code.extend(struct.pack('>H', value & 0xffff))
+
+
+def emit_long(code, value):
+    code.extend(struct.pack('>I', value & 0xffffffff))
+
+
+def operand(rng, code, size, kind, target=None):
+    """Emit setup for a random addressing mode, then return (mode, reg, extension bytes).
+
+    kind is 'read' (any source), 'write' (Dn or alterable memory), 'memory' (alterable memory)
+    or 'control' (lea/pea/jmp/jsr). Control operands resolve to target when it is given.
+    Extension words that depend on their own address are completed by place().
+    """
+    if kind == 'read':
+        modes = ['d', 'a', '(a)', '(a)+', '-(a)', 'd16a', 'd8ax', 'absw', 'absl', 'd16pc', 'd8pcx', 'imm']
+        if size == 0:
+            modes.remove('a')  # byte An sources aren't 68000 instructions
+    elif kind == 'write':
+        modes = ['d', '(a)', '(a)+', '-(a)', 'd16a', 'd8ax', 'absw', 'absl']
+    elif kind == 'memory':
+        modes = ['(a)', '(a)+', '-(a)', 'd16a', 'd8ax', 'absw', 'absl']
+    else:
+        modes = ['(a)', 'd16a', 'd8ax', 'absw', 'absl', 'd16pc', 'd8pcx']
+    m = rng.choice(modes)
+    address = target if target is not None else DATA + rng.randrange(0x100, 0xe00, 2)
+    ext = bytearray()
+    if m == 'd':
+        return 0, rng.randrange(8), ext
+    if m == 'a':
+        return 1, rng.randrange(8), ext
+    if m in ('(a)', '(a)+', '-(a)', 'd16a') and target is None and rng.randrange(8) == 0:
+        # The stack pointer keeps byte accesses word-aligned; never reload it.
+        return {'(a)': 2, '(a)+': 3, '-(a)': 4, 'd16a': 5}[m], 7, ext + (struct.pack('>h', rng.choice([0, 2, 4])) if m == 'd16a' else b'')
+    if m in ('d8ax', 'd8pcx'):
+        index = rng.randrange(8)
+        k = rng.choice([-6, -2, 0, 2, 4, 8])
+        emit_word(code, 0x7000 | index << 9 | (k & 0xff))  # moveq #k,Dindex
+        disp = rng.choice([-8, -2, 0, 4, 10])
+        word_index = rng.randrange(2) == 0
+        if m == 'd8ax':
+            ar = rng.randrange(7)
+            emit_word(code, 0x207c | ar << 9)
+            emit_long(code, address - disp - k)
+            ext += struct.pack('>H', index << 12 | (0 if word_index else 0x800) | (disp & 0xff))
+            return 6, ar, ext
+        # (d8,pc,Xn): place() sets a jump target's displacement once its extension word is placed
+        ext += struct.pack('>H', index << 12 | (0 if word_index else 0x800) | (disp & 0xff))
+        return 7, 3, (ext, 'pcx', target, k)
+    if m in ('(a)', '(a)+', '-(a)', 'd16a'):
+        ar = rng.randrange(7)
+        disp = rng.choice([-128, -2, 0, 2, 126]) if m == 'd16a' else 0
+        emit_word(code, 0x207c | ar << 9)
+        emit_long(code, address - disp)
+        if m == 'd16a':
+            ext += struct.pack('>h', disp)
+        return {'(a)': 2, '(a)+': 3, '-(a)': 4, 'd16a': 5}[m], ar, ext
+    if m == 'absw':
+        return 7, 0, ext + struct.pack('>H', address)
+    if m == 'absl':
+        return 7, 1, ext + struct.pack('>I', address)
+    if m == 'd16pc':  # reads stay near the code
+        return 7, 2, (ext + struct.pack('>h', rng.choice([-64, -2, 0, 2, 64])), 'pc', target, 0)
+    value = rng.choice(EDGES) if rng.randrange(2) else rng.getrandbits(32)
+    if size == 2:
+        return 7, 4, ext + struct.pack('>I', value)
+    return 7, 4, ext + struct.pack('>H', value & (0xff if size == 0 else 0xffff))
+
+
+def place(code, ext):
+    """Append extension bytes, resolving pc-relative displacements against their own address."""
+    if isinstance(ext, tuple):
+        data, how, address, k = ext
+        here = CODE + len(code)
+        data = bytearray(data)
+        if address is None:  # a data read near the code keeps its random displacement
+            code.extend(data)
+            return
+        if how == 'pc':
+            data[0:2] = struct.pack('>h', address - here)
+        else:
+            disp = address - here - k
+            assert -128 <= disp <= 127
+            data[1] = disp & 0xff
+        ext = data
+    code.extend(ext)
+
+
+def wide_instruction(rng, code):
+    """One of the forms the fast path handles beyond the original register-only set."""
+    kind = rng.randrange(16)
+    size = rng.randrange(3)
+    d, an = rng.randrange(8), rng.randrange(7)  # never retarget a7
+    if kind == 0:  # move.b/.w/.l
+        hi = [1, 3, 2][size]
+        sm, sr, sx = operand(rng, code, size, 'read')
+        dm, dr, dx = operand(rng, code, size, 'write')
+        emit_word(code, hi << 12 | dr << 9 | dm << 6 | sm << 3 | sr)
+        place(code, sx)
+        place(code, dx)
+    elif kind == 1:  # movea.w/.l
+        size = rng.choice([1, 2])
+        sm, sr, sx = operand(rng, code, size, 'read')
+        emit_word(code, (3 if size == 1 else 2) << 12 | an << 9 | 1 << 6 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 2:  # lea
+        sm, sr, sx = operand(rng, code, 2, 'control')
+        emit_word(code, 0x41c0 | an << 9 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 3:  # pea, then pop it
+        sm, sr, sx = operand(rng, code, 2, 'control')
+        emit_word(code, 0x4840 | sm << 3 | sr)
+        place(code, sx)
+        emit_word(code, 0x588f)  # addq.l #4,a7
+    elif kind in (4, 5):  # jsr to an rts, or jmp over a nop
+        # The target follows the instruction, so replay the same choices into a scratch copy to size it.
+        scratch = bytearray(code)
+        state = rng.getstate()
+        sm, sr, sx = operand(rng, scratch, 2, 'control', target=0)
+        ext_length = len(sx[0]) if isinstance(sx, tuple) else len(sx)
+        tail = 2 if kind == 4 else 0  # bra.s over the rts
+        target = CODE + len(scratch) + 2 + ext_length + tail + (0 if kind == 4 else 2)
+        rng.setstate(state)
+        sm, sr, sx = operand(rng, code, 2, 'control', target=target)
+        emit_word(code, (0x4e80 if kind == 4 else 0x4ec0) | sm << 3 | sr)
+        place(code, sx)
+        if kind == 4:
+            emit_word(code, 0x6002)  # bra.s past the subroutine
+            assert CODE + len(code) == target
+            emit_word(code, 0x4e75)
+        else:
+            emit_word(code, 0x4e71)  # skipped
+            assert CODE + len(code) == target
+    elif kind == 6:  # tst
+        sm, sr, sx = operand(rng, code, size, 'read')
+        emit_word(code, 0x4a00 | size << 6 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 7:  # clr / neg / not
+        op = rng.choice([0x4200, 0x4400, 0x4600])
+        sm, sr, sx = operand(rng, code, size, 'write')
+        emit_word(code, op | size << 6 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 8:  # ext.w / ext.l
+        emit_word(code, rng.choice([0x4880, 0x48c0]) | d)
+    elif kind == 9:  # addq / subq to Dn, An or memory
+        q = rng.randrange(8)
+        if rng.randrange(4) == 0:
+            emit_word(code, 0x5000 | q << 9 | rng.randrange(2) << 8 | rng.choice([1, 2]) << 6 | 1 << 3 | an)
+        else:
+            sm, sr, sx = operand(rng, code, size, 'write')
+            emit_word(code, 0x5000 | q << 9 | rng.randrange(2) << 8 | size << 6 | sm << 3 | sr)
+            place(code, sx)
+    elif kind == 10:  # add / sub / cmp / and / or <ea>,Dn
+        hi = rng.choice([0xd, 0x9, 0xb, 0xc, 0x8])
+        sm, sr, sx = operand(rng, code, size, 'read')
+        if hi in (0x8, 0xc) and sm == 1:
+            sm, sr = 0, sr  # and/or have no An source
+        emit_word(code, hi << 12 | d << 9 | size << 6 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 11:  # add / sub Dn,<ea>
+        sm, sr, sx = operand(rng, code, size, 'memory')
+        emit_word(code, rng.choice([0xd, 0x9]) << 12 | d << 9 | (4 + size) << 6 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 12:  # adda / suba / cmpa
+        long_size = rng.randrange(2)
+        sm, sr, sx = operand(rng, code, 2 if long_size else 1, 'read')
+        emit_word(code, rng.choice([0xd, 0x9, 0xb]) << 12 | an << 9 | (7 if long_size else 3) << 6 | sm << 3 | sr)
+        place(code, sx)
+    elif kind == 13:  # addx / subx Dy,Dx
+        emit_word(code, rng.choice([0xd, 0x9]) << 12 | d << 9 | 1 << 8 | size << 6 | rng.randrange(8))
+    elif kind == 14:  # exg
+        form = rng.randrange(3)
+        if form == 0:
+            emit_word(code, 0xc140 | d << 9 | rng.randrange(8))
+        elif form == 1:
+            emit_word(code, 0xc148 | an << 9 | rng.randrange(7))
+        else:
+            emit_word(code, 0xc188 | d << 9 | an)
+    else:  # link / unlk around a stack write
+        emit_word(code, 0x4e56)  # link a6,#disp
+        emit_word(code, rng.choice([0, -4, -8, -32]))
+        emit_word(code, 0x2f00 | rng.randrange(8))  # move.l Dn,-(sp)
+        emit_word(code, 0x4e5e)  # unlk a6
+
+
 def write_programs(path, count, seed):
     rng = random.Random(seed)
     with path.open('wb') as f:
@@ -35,8 +225,10 @@ def write_programs(path, count, seed):
             word(0x44fc)  # Load CCR; this is legal in user and supervisor modes.
             word(status)
             for _ in range(64):
-                src, dst, kind = rng.randrange(8), rng.randrange(8), rng.randrange(23)
-                if kind == 0:
+                src, dst, kind = rng.randrange(8), rng.randrange(8), rng.randrange(46)
+                if kind >= 23:
+                    wide_instruction(rng, code)
+                elif kind == 0:
                     word(0x7000 | dst << 9 | rng.randrange(256))  # moveq
                 elif kind == 1:
                     word(rng.choice([0x1000, 0x2000, 0x3000]) | dst << 9 | src)

@@ -171,7 +171,19 @@ struct m68000
     uint32_t pc;
 
 private:
-    bool execute_fast_instruction( uint16_t raw );
+    struct fast_flags;
+    template <unsigned H> bool fast_group( uint16_t raw, fast_flags & f );
+    uint16_t run_fast( uint64_t & instructions );
+    void fast_note_op( uint16_t raw, uint16_t mode, uint16_t reg, fast_flags & f );
+    bool fast_control( uint16_t raw, fast_flags & f );
+    template <unsigned H, typename T> bool fast_sized( uint16_t raw, fast_flags & f );
+    template <unsigned H> bool fast_sized( uint16_t size, uint16_t raw, fast_flags & f );
+    bool fast_address_source( uint16_t raw, uint32_t & value, fast_flags & f );
+    template <typename T> T fast_read( uint16_t mode, uint16_t reg );
+    template <typename T> T fast_load( uint32_t address );
+    template <typename T> void fast_store( uint32_t address, T value );
+    template <typename T> T fast_dreg( uint16_t reg );
+    template <typename T> void fast_set_dreg( uint16_t reg, T value );
 
     uint16_t sr;                                   // lower 8 bits is ccr (user accessible). upper 8 bits is supervisor only
     uint32_t isp;                                  // interrupt/supervisor stack pointer (ssp == isp on 68000) when executing handlers
