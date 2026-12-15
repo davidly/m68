@@ -391,6 +391,19 @@
               "priority": 10
             }
           ]
+        },
+        {
+          "id": "unit",
+          "segments": [
+            {
+              "kind": "unittest",
+              "directory": "tests",
+              "parallel": true,
+              "exclusive_modules": [
+                "test_aztec_startup"
+              ]
+            }
+          ]
         }
       ],
       "outputs": [
@@ -445,6 +458,13 @@
             "aztec52"
           ],
           "whitespace": "all"
+        },
+        {
+          "path": "tests/unit_tests.txt",
+          "suites": [
+            "unit"
+          ],
+          "compare": false
         }
       ],
       "nested": "c_tests/m68",

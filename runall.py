@@ -51,6 +51,7 @@ class Step:
     expected: int = 0
     script: str = ''
     transcript: str = ''
+    host: bool = False
 
 @dataclass
 class Case:
@@ -126,6 +127,23 @@ def make_cases(profile, root):
         for segment in suite['segments']:
             kind = segment['kind']
             opts = segment.get('opts', suite_opts)
+            if kind == 'unittest':
+                directory = str((root / segment.get('directory', 'tests')).resolve())
+                pattern = segment.get('pattern', 'test_*.py')
+                if segment.get('parallel', False):
+                    modules = sorted(Path(directory).glob(pattern))
+                    # Preserve unittest's diagnostics for an absent directory or empty suite.
+                    patterns = [(p.name, p.stem) for p in modules if p.is_file()] or [(pattern, 'unittest')]
+                else:
+                    patterns = [(pattern, 'unittest')]
+                exclusive = segment.get('exclusive_modules', [])
+                for module_pattern, module in patterns:
+                    add(Case(sid + '/' + module, sid, suite.get('cwd', '.'),
+                        [Step(binary=sys.executable, args=['-m', 'unittest', 'discover', '-s', directory,
+                                                          '-p', module_pattern, '-v'], host=True)],
+                        serial=not segment.get('parallel', False) or module in exclusive,
+                        app=module), segment)
+                continue
             if kind == 'script':
                 add(Case(sid + '/runall', sid, suite.get('cwd', '.'),
                     [Step(script=segment.get('script', 'runall'), transcript=segment['transcript'])],
@@ -629,7 +647,9 @@ class Runner:
             result['steps'].append(record)
             try:
                 if self.stopped.is_set(): result['status'] = 'cancelled'; break
-                if step.script:
+                if step.host:
+                    cmd = [step.binary, *step.args]
+                elif step.script:
                     if step.transcript:
                         # The child owns building/running; Python owns comparison.
                         env['EMULATOR_RUNALL_CHILD'] = '1'
@@ -700,7 +720,9 @@ class Runner:
 
 
 def resource_conflict(left, right):
-    """Readers may overlap; a writer excludes readers and other writers."""
+    """Host modules stay apart from guests; fixture readers may overlap."""
+    if any(s.host for s in left.steps) != any(s.host for s in right.steps):
+        return True
     return bool(set(left.writes).intersection(right.reads + right.writes) or
                 set(right.writes).intersection(left.reads))
 
@@ -880,6 +902,7 @@ def main(argv=None, root=None):
     parser.add_argument('--opt', action='append', choices=OPTS)
     parser.add_argument('--no-compare', action='store_true', help='Check execution only, without historical text baselines')
     parser.add_argument('--skip-missing', action='store_true', help='Explicitly report missing test binaries as skipped')
+    parser.add_argument('--skip-unit-tests', action='store_true', help='Skip configured host Python unittest discovery')
     parser.add_argument('--list', action='store_true', help='List tests and exclusive barriers without executing')
     parser.add_argument('--emulator', help='Override the host executable path')
     parser.add_argument('--emulator-arg', action='append', default=[], help='Extra emulator argument; use --emulator-arg=-h:200')
@@ -899,7 +922,8 @@ def main(argv=None, root=None):
         suite_names.update(s['id'] for s in profile['suites'])
         cases = [c for c in all_cases if (not args.suite or c.suite in args.suite)
                  and (not args.only or any(fnmatch.fnmatchcase(c.name, x) or fnmatch.fnmatchcase(c.app, x) for x in args.only))
-                 and (not args.opt or c.opt in args.opt)]
+                 and (not args.opt or c.opt in args.opt)
+                 and (not args.skip_unit_tests or not any(step.host for step in c.steps))]
         # With all, a profile without the selected tests is left out.
         if cases: plans.append((variant, profile, cases, all_cases))
     if args.suite and set(args.suite) - suite_names:
@@ -914,6 +938,7 @@ def main(argv=None, root=None):
             if len(variants) > 1: print('== ' + variant)
             for c in cases:
                 tags = (' [exclusive]' if c.serial else '') + (' [terminal]' if c.terminal else '')
+                if any(step.host for step in c.steps): tags += ' [host]'
                 if c.priority: tags += ' [priority %d]' % c.priority
                 if c.timing: tags += ' [deferred timing]'
                 if c.reads: tags += ' [reads ' + ', '.join(c.reads) + ']'
@@ -924,7 +949,9 @@ def main(argv=None, root=None):
     if filtered and not args.no_compare: print('Filtered run: historical full-suite comparison disabled.')
     runners = []
     for variant, profile, cases, all_cases in plans:
-        try: command = runner_command(root, profile, args.mode, args.emulator, args.emulator_arg)
+        try:
+            command = [] if all(step.host for case in cases for step in case.steps) else runner_command(
+                root, profile, args.mode, args.emulator, args.emulator_arg)
         except (ValueError, FileNotFoundError) as e: parser.error(str(e))
         runners.append(Runner(root, command, args))
     started = time.monotonic()
@@ -982,18 +1009,19 @@ def run_profile(root, args, variant, profile, cases, all_cases, runner, schedule
     combined = None
     if profile.get('scheduling', {}).get('combine_outputs', False):
         # Audited early suites run before directory readers that must
-        # see their completed filesystem state. Output order stays original.
+        # see their completed filesystem state. Host modules run afterward,
+        # so their parallel jobs never overlap guest filesystem fixtures.
         early = profile['scheduling'].get('start_first_suites', [])
-        execution_cases = sorted(cases, key=lambda c: early.index(c.suite)
+        execution_cases = sorted([c for c in cases if not any(s.host for s in c.steps)], key=lambda c: early.index(c.suite)
                                  if c.suite in early else len(early))
         combined = execute(execution_cases, runner, args.jobs, scheduler=scheduler, label=label)
         by_name = {r['name']: r for r in combined}
-        combined = [by_name[c.name] for c in cases]
+        combined = [by_name[c.name] for c in cases if c.name in by_name]
     for output in profile['outputs']:
         chosen = [c for c in cases if c.suite in output['suites']]
         if not chosen: continue
         stamp = run_stamp if combined is not None else datetime.datetime.now().astimezone().isoformat()
-        if combined is None:
+        if combined is None or any(step.host for c in chosen for step in c.steps):
             group = execute(chosen, runner, args.jobs, progress_offset=len(results), progress_total=len(cases),
                             scheduler=scheduler, label=label)
         else:
@@ -1020,12 +1048,13 @@ def run_profile(root, args, variant, profile, cases, all_cases, runner, schedule
         atomic_write(Path(str(destination) + '.stderr'), errors)
         full_names = {c.name for c in all_cases if c.suite in output['suites']}
         complete = {c.name for c in chosen} == full_names
-        if not args.no_compare and not complete and not filtered:
+        compare_output = compare and output.get('compare', True)
+        if output.get('compare', True) and not args.no_compare and not complete and not filtered:
             print('Partial transcript: full-baseline comparison disabled for ' + output['path'])
         unavailable = [r for r in group if r.get('prerequisite')]
-        if compare and complete and unavailable:
+        if compare_output and complete and unavailable:
             print('Baseline comparison skipped for %s: missing prerequisite for %s' % (output['path'], ', '.join(r['name'] for r in unavailable)))
-        elif compare and complete:
+        elif compare_output and complete:
             linux_baseline = output.get('linux_baseline') if sys.platform == 'linux' or windows_gcc16 else None
             baseline_name = linux_baseline or output['baseline']
             baseline = root / baseline_name
