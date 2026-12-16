@@ -644,6 +644,7 @@ struct linux_syscall_x32_stat {
 #pragma pack(pop)
 
 #pragma warning(disable: 4200) // 0-sized array
+#pragma pack( push, 1 ) // Guest directory records may start at any byte address.
 struct linux_dirent64_syscall
 {
     uint64_t d_ino;     /* Inode number */
@@ -663,6 +664,7 @@ struct linux_dirent64_syscall
         d_reclen = swap_endian16( d_reclen );
     }
 };
+#pragma pack(pop)
 
 #pragma pack( push, 1 )
 struct linux_dirent_syscall

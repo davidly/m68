@@ -1,3 +1,4 @@
+#include <string.h>
 #include <djl_os.hxx>
 
 struct m68000;
@@ -84,40 +85,40 @@ struct m68000
 
     inline uint32_t getui32( uint32_t o )
     {
-        #ifdef TARGET_BIG_ENDIAN
-            return * (uint32_t *) getmem( o );
-        #else
-            return flip_endian32( * (uint32_t *) getmem( o ) );
+        uint32_t val;
+        memcpy( &val, getmem( o ), sizeof( val ) );
+        #ifndef TARGET_BIG_ENDIAN
+            val = flip_endian32( val );
         #endif
+        return val;
     } //getui32
 
     inline uint16_t getui16( uint32_t o )
     {
-        #ifdef TARGET_BIG_ENDIAN
-            return * (uint16_t *) getmem( o );
-        #else
-            return flip_endian16( * (uint16_t *) getmem( o ) );
+        uint16_t val;
+        memcpy( &val, getmem( o ), sizeof( val ) );
+        #ifndef TARGET_BIG_ENDIAN
+            val = flip_endian16( val );
         #endif
+        return val;
     } //getui16
 
     inline uint8_t getui8( uint32_t o ) { return * (uint8_t *) getmem( o ); }
 
     inline void setui32( uint32_t o, uint32_t val )
     {
-        #ifdef TARGET_BIG_ENDIAN
-            * (uint32_t *) getmem( o ) = val;
-        #else
-            * (uint32_t *) getmem( o ) = flip_endian32( val );
+        #ifndef TARGET_BIG_ENDIAN
+            val = flip_endian32( val );
         #endif
+        memcpy( getmem( o ), &val, sizeof( val ) );
     } //setui32
 
     inline void setui16( uint32_t o, uint16_t val )
     {
-        #ifdef TARGET_BIG_ENDIAN
-            * (uint16_t *) getmem( o ) = val;
-        #else
-            * (uint16_t *) getmem( o ) = flip_endian16( val );
+        #ifndef TARGET_BIG_ENDIAN
+            val = flip_endian16( val );
         #endif
+        memcpy( getmem( o ), &val, sizeof( val ) );
     } //setui16
 
     inline void setui8( uint32_t o, uint8_t val ) { * (uint8_t *) getmem( o ) = val; }

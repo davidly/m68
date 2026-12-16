@@ -20,7 +20,7 @@ class HostBuildTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         (self.root/'tools').mkdir()
-        for name in ['m.sh','mr.sh','tools/build-host.sh','tools/build-host.py']:
+        for name in ['m.sh','mr.sh','ms.sh','tools/build-host.sh','tools/build-host.py']:
             shutil.copy2(ROOT/name, self.root/name)
         # Stand-in SoftFloat sources: sparcos builds compile every .c in both directories.
         for name in ['third_party/softfloat/source/f128_sqrt.c','third_party/softfloat/source/8086-SSE/softfloat_raiseFlags.c']:
@@ -48,7 +48,8 @@ class HostBuildTests(unittest.TestCase):
             self.env.pop(key,None)
 
     def invoke(self, mode='debug', variant=None, **env):
-        command=[str(self.root/('m.sh' if mode=='debug' else 'mr.sh'))]
+        script = {'debug':'m.sh', 'release':'mr.sh', 'sanitize':'ms.sh'}[mode]
+        command=[str(self.root/script)]
         if variant is not None: command.append(variant)
         result=subprocess.run(command,cwd='/',env=dict(self.env,**env),capture_output=True,text=True)
         calls=[json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
@@ -63,6 +64,22 @@ class HostBuildTests(unittest.TestCase):
         self.assertNotIn('-DNDEBUG',args);self.assertNotIn('-Ofast',args)
         self.assertEqual(args[args.index('-o')+1],str(self.root/'output with spaces'))
         self.assertTrue(os.path.samefile(calls[-1]['cwd'],self.root))
+
+    def test_sanitizers_cover_host_and_softfloat(self):
+        for host in ('Linux', 'Darwin'):
+            self.log.unlink(missing_ok=True)
+            result, calls = self.invoke('sanitize', BUILD_HOST=host)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for call in calls:
+                for flag in ('-O1', '-g', '-fsanitize=address,undefined',
+                             '-fno-sanitize-recover=all', '-fno-omit-frame-pointer'):
+                    self.assertIn(flag, call['args'])
+                self.assertNotIn('-static', call['args'])
+            self.assertIn('-DDEBUG', calls[-1]['args'])
+            self.assertIn('-UNDEBUG', calls[-1]['args'])
+        result, _ = self.invoke('sanitize', STATIC='1')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('STATIC=0', result.stderr)
 
     def test_release_optimization_and_linux_link_flags(self):
         result,calls=self.invoke('release',LDFLAGS='-L/custom/lib',LDLIBS='-lpthread')

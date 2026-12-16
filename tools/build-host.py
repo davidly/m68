@@ -130,7 +130,7 @@ def compile_softfloat(compiler, kind, flags, work, env):
     includes = [SOFTFLOAT, SOFTFLOAT / 'source/include', SOFTFLOAT / 'source/8086-SSE']
     defines = ['SOFTFLOAT_FAST_INT64', 'INLINE_LEVEL=0']
     if kind == 'posix':
-        command = [compiler, *flags, '-x', 'c', '-O2', '-w',
+        command = [compiler, '-O2', *flags, '-x', 'c', '-w',
                    *('-D' + define for define in defines)]
         for directory in includes:
             command.extend(['-I', str(directory)])
@@ -183,10 +183,12 @@ def posix_build(host, mode, variant, extra, env, work):
             deployment = env.get('MACOSX_DEPLOYMENT_TARGET') or '15.0'
             platform_flags.append('-mmacosx-version-min=' + deployment)
     else:
-        static = env.get('STATIC') or '1'
+        static = env.get('STATIC') or ('0' if mode == 'sanitize' else '1')
         if static not in ('0', '1'):
             raise ValueError('STATIC must be 0 or 1')
         if static == '1':
+            if mode == 'sanitize':
+                raise ValueError('Sanitizers require dynamic linking. Set STATIC=0.')
             link_flags.append('-static')
         if mode == 'release':
             platform_flags.extend(['-ffunction-sections', '-fdata-sections'])
@@ -200,11 +202,18 @@ def posix_build(host, mode, variant, extra, env, work):
         if '__riscv ' in macros:
             libraries.append('-latomic')
 
+    if mode == 'sanitize':
+        platform_flags.extend(['-O1', '-g', '-fsanitize=address,undefined',
+                               '-fno-sanitize-recover=all', '-fno-omit-frame-pointer'])
+        if variant in ('x64os', 'x32os'):
+            platform_flags.append('-DX64_SANITIZE')
     objects = []
     if variant == 'sparcos':
         objects = compile_softfloat(compiler, 'posix', platform_flags, work, env)
         platform_flags.append('-DSPARCOS_SOFTFLOAT')
-    mode_flags = ['-O0', '-g3', '-DDEBUG', '-UNDEBUG'] if mode == 'debug' else ['-O3', '-DNDEBUG', '-UDEBUG']
+    mode_flags = {'debug': ['-O0', '-g3', '-DDEBUG', '-UNDEBUG'],
+                  'sanitize': ['-DDEBUG', '-UNDEBUG'],
+                  'release': ['-O3', '-DNDEBUG', '-UDEBUG']}[mode]
     print(f'Building {variant} ({mode}) on {host} with {compiler} -> {output}', flush=True)
     run([compiler, *platform_flags, *cppflags, *cxxflags, '-D' + variant.upper(),
          '-fsigned-char', '-I', '.', *mode_flags, *extra, *SOURCES[variant], *objects,
@@ -259,7 +268,7 @@ def windows_build(mode, variant, extra, env, work):
 
 def main(argv):
     if len(argv) < 2:
-        raise ValueError('Usage: build-host.py {debug|release} DEFAULT_VARIANT [variant] [compiler arguments...]')
+        raise ValueError('Usage: build-host.py {debug|release|sanitize} DEFAULT_VARIANT [variant] [compiler arguments...]')
     if argv[0] == '--windows-launcher':
         _, default, mode, *extra = argv
     else:
@@ -271,11 +280,11 @@ def main(argv):
         compile_softfloat(windows_tool('cl.exe', env), 'msvc', [], work, env)
         shutil.copy2(SOFTFLOAT / 'COPYING.txt', work / 'SoftFloat-LICENSE.txt')
         return
-    if mode not in ('debug', 'release'):
+    if mode not in ('debug', 'release') and not (mode == 'sanitize' and os.name != 'nt'):
         raise ValueError('Unknown build mode: ' + mode)
     variants = ('x64os', 'x32os') if default == 'x64os' else (default,)
     if extra and extra[0] in ('-h', '--help'):
-        print('Usage: m or mr [variant] [compiler arguments...]')
+        print('Usage: m, mr or ms (POSIX) [variant] [compiler arguments...]')
         print('Variant: ' + ' or '.join(variants))
         print('Overrides: CXX and OUTPUT. POSIX also supports CPPFLAGS, CXXFLAGS, LDFLAGS, LDLIBS and STATIC.')
         return

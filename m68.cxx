@@ -3079,12 +3079,13 @@ void emulator_invoke_svc( CPUClass & cpu )
                 // the syscall version of stat has similar fields but a different layout, so copy fields one by one
 
                 #ifdef X64OS
-                    struct stat_linux_syscall_x64 * pout = (struct stat_linux_syscall_x64 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+                    struct stat_linux_syscall_x64 guest_stat = {};
                 #elif defined( X32OS )
-                    struct linux_syscall_x32_stat * pout = (struct linux_syscall_x32_stat *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+                    struct linux_syscall_x32_stat guest_stat = {};
                 #else
-                    struct stat_linux_syscall * pout = (struct stat_linux_syscall *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+                    struct stat_linux_syscall guest_stat = {};
                 #endif
+                auto * pout = &guest_stat;
 
                 pout->st_dev = local_stat.st_dev;
                 pout->st_ino = local_stat.st_ino;
@@ -3119,6 +3120,7 @@ void emulator_invoke_svc( CPUClass & cpu )
 
                 tracer.Trace( "  file size %d, mode %#x, isdir %s\n", (int) local_stat.st_size, local_stat.st_mode, S_ISDIR( local_stat.st_mode ) ? "yes" : "no" );
                 pout->swap_endianness();
+                memcpy( cpu.getmem( ACCESS_REG( REG_ARG1 ) ), &guest_stat, sizeof( guest_stat ) );
             }
             else
                 tracer.Trace( "  fstat failed, error %d\n", errno );
@@ -4259,12 +4261,13 @@ void emulator_invoke_svc( CPUClass & cpu )
                 tracer.Trace( "  local mode: %#x\n", local_stat.st_mode );
 
                 #ifdef X64OS
-                    struct stat_linux_syscall_x64 * pout = (struct stat_linux_syscall_x64 *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
+                    struct stat_linux_syscall_x64 guest_stat = {};
                     tracer.Trace( "  using struct stat_linux_syscall_x64\n" );
                 #else
-                    struct stat_linux_syscall * pout = (struct stat_linux_syscall *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
+                    struct stat_linux_syscall guest_stat = {};
                     tracer.Trace( "  using struct stat_linux_syscall\n" );
                 #endif
+                auto * pout = &guest_stat;
 
                 pout->st_dev = local_stat.st_dev;
                 pout->st_ino = local_stat.st_ino;
@@ -4311,6 +4314,7 @@ void emulator_invoke_svc( CPUClass & cpu )
                 tracer.Trace( "  file size %zd, isdir %s\n", local_stat.st_size, S_ISDIR( local_stat.st_mode ) ? "yes" : "no" );
                 tracer.Trace( "  pre-swap file size %d, mode %#x, isdir %s\n", (int) local_stat.st_size, local_stat.st_mode, S_ISDIR( local_stat.st_mode ) ? "yes" : "no" );
                 pout->swap_endianness();
+                memcpy( cpu.getmem( ACCESS_REG( REG_ARG2 ) ), &guest_stat, sizeof( guest_stat ) );
                 tracer.Trace( "  post-swap file size %d, mode %#x\n", (int) pout->st_size, pout->st_mode );
             }
 #endif //_WIN32
@@ -4808,12 +4812,13 @@ void emulator_invoke_svc( CPUClass & cpu )
                 // the syscall version of stat has similar fields but a different layout, so copy fields one by one
 
                 #ifdef X64OS
-                    struct stat_linux_syscall_x64 * pout = (struct stat_linux_syscall_x64 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+                    struct stat_linux_syscall_x64 guest_stat = {};
                 #elif defined( X32OS )
-                    struct linux_syscall_x32_stat * pout = (struct linux_syscall_x32_stat *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+                    struct linux_syscall_x32_stat guest_stat = {};
                 #else
-                    struct stat_linux_syscall * pout = (struct stat_linux_syscall *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+                    struct stat_linux_syscall guest_stat = {};
                 #endif
+                auto * pout = &guest_stat;
 
                 pout->st_dev = local_stat.st_dev;
                 pout->st_ino = local_stat.st_ino;
@@ -4848,6 +4853,7 @@ void emulator_invoke_svc( CPUClass & cpu )
 
                 tracer.Trace( "  file size %d, mode %#x, isdir %s\n", (int) local_stat.st_size, local_stat.st_mode, S_ISDIR( local_stat.st_mode ) ? "yes" : "no" );
                 pout->swap_endianness();
+                memcpy( cpu.getmem( ACCESS_REG( REG_ARG1 ) ), &guest_stat, sizeof( guest_stat ) );
             }
             else
                 tracer.Trace( "  fstat failed, error %d\n", errno );
@@ -6947,41 +6953,20 @@ bool handle_relocations_cpm( FILE * fp, HeaderCPM68K & head, uint32_t text_base,
         {
             uint16_t r = 7 & swap_endian16( relocations[ i ] );
 
-            if ( 1 == r )
+            if ( r >= 1 && r <= 3 )
             {
-                //tracer.Trace( "updating relocation offset %u with data_base %#x, longword_mode %u\n", i, data_base, longword_mode );
+                uint32_t base = ( 1 == r ) ? data_base : ( 2 == r ) ? text_base : bss_base;
                 if ( longword_mode )
                 {
-                    uint32_t * pfull = (uint32_t *) ( pimage + i - 1 );
-                    *pfull = swap_endian32( data_base + swap_endian32( *pfull ) );
+                    // CP/M longwords may start at an odd word offset.
+                    uint32_t value;
+                    memcpy( &value, pimage + i - 1, sizeof( value ) );
+                    value = swap_endian32( base + swap_endian32( value ) );
+                    memcpy( pimage + i - 1, &value, sizeof( value ) );
                     longword_mode = false;
                 }
                 else
-                    pimage[ i ] = swap_endian16( ( 0xffff & data_base ) + swap_endian16( pimage[ i ] ) );
-            }
-            else if ( 2 == r )
-            {
-                //tracer.Trace( "updating relocation offset %u with text_base %#x, longword_mode %u\n", i, text_base, longword_mode );
-                if ( longword_mode )
-                {
-                    uint32_t * pfull = (uint32_t *) ( pimage + i - 1 );
-                    *pfull = swap_endian32( text_base + swap_endian32( *pfull ) );
-                    longword_mode = false;
-                }
-                else
-                    pimage[ i ] = swap_endian16( (uint16_t) text_base + swap_endian16( pimage[ i ] ) );
-            }
-            else if ( 3 == r )
-            {
-                //tracer.Trace( "updating relocation offset %u with bss_base %#x, longword_mode %u\n", i, bss_base, longword_mode );
-                if ( longword_mode )
-                {
-                    uint32_t * pfull = (uint32_t *) ( pimage + i - 1 );
-                    *pfull = swap_endian32( bss_base + swap_endian32( *pfull ) );
-                    longword_mode = false;
-                }
-                else
-                    pimage[ i ] = swap_endian16( (uint16_t) bss_base + swap_endian16( pimage[ i ] ) );
+                    pimage[ i ] = swap_endian16( (uint16_t) base + swap_endian16( pimage[ i ] ) );
             }
             else if ( 5 == r )
                 longword_mode = true;

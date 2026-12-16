@@ -244,8 +244,10 @@ class CMMap
 
                 // check if it can be extended in place
 
-                if ( ( ( match == ( entries.size() - 1 ) ) && ( ( entries[ match ].address + new_l ) <= length ) ) ||
-                       ( ( entries[ match ].address + new_l ) < entries[ match + 1 ].address ) )
+                const uint64_t available = match + 1 < entries.size()
+                    ? entries[ match + 1 ].address - a
+                    : length - ( a - base );
+                if ( new_l <= available )
                 {
                     tracer.Trace( "  mremap extending entry %zu in place from size %llu to %llu\n", match, old_l, new_l );
                     entries[ match ].length = new_l;
