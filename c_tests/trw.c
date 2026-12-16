@@ -15,6 +15,9 @@ void show_error( const char * str )
 #include <stdint.h>
 #ifdef __mc68000__
 #include <linuxem.h>
+#ifndef SYS__llseek
+#define SYS__llseek emulator_sys__llseek
+#endif
 extern "C" long syscall( long number, ... );
 #else
 #include <sys/syscall.h>

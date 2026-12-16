@@ -1422,18 +1422,22 @@ static int read_guest_clock( int id, timespec_syscall & value )
 #else
 #ifdef __APPLE__
     // Guest IDs are Linux values, independent of the host clock constants.
+    clockid_t host_id;
     switch ( id )
     {
-        case 0: case 5: id = CLOCK_REALTIME; break;
-        case 1: case 6: id = CLOCK_MONOTONIC; break;
-        case 2: id = CLOCK_PROCESS_CPUTIME_ID; break;
-        case 3: id = CLOCK_THREAD_CPUTIME_ID; break;
-        case 4: id = CLOCK_MONOTONIC_RAW; break;
+        case 0: case 5: host_id = CLOCK_REALTIME; break;
+        case 1: case 6: host_id = CLOCK_UPTIME_RAW; break;
+        case 2: host_id = CLOCK_PROCESS_CPUTIME_ID; break;
+        case 3: host_id = CLOCK_THREAD_CPUTIME_ID; break;
+        case 4: host_id = CLOCK_UPTIME_RAW; break;
+        case 7: host_id = CLOCK_MONOTONIC; break; // Linux CLOCK_BOOTTIME includes suspend.
         default: errno = EINVAL; return -1;
     }
+#else
+    clockid_t host_id = id;
 #endif
     struct timespec ts;
-    if ( clock_gettime( id, &ts ) != 0 )
+    if ( clock_gettime( host_id, &ts ) != 0 )
         return -1;
     value.tv_sec = ts.tv_sec;
     value.tv_nsec = ts.tv_nsec;
@@ -2554,7 +2558,11 @@ static int guest_getrusage( CPUClass & cpu, int who, REG_TYPE address )
     auto word = []( uint64_t value ) -> REG_TYPE {
         return sizeof( REG_TYPE ) == 4 ? swap_endian32( (uint32_t) value ) : (REG_TYPE) swap_endian64( value );
     };
+#ifdef __APPLE__
+    usage.ru_maxrss = word( host.ru_maxrss / 1024 ); // Darwin reports bytes, Linux reports KiB.
+#else
     usage.ru_maxrss = word( host.ru_maxrss );
+#endif
     usage.ru_ixrss = word( host.ru_ixrss );
     usage.ru_idrss = word( host.ru_idrss );
     usage.ru_isrss = word( host.ru_isrss );
