@@ -397,6 +397,9 @@
           "segments": [
             {
               "kind": "unittest",
+              "opt_in_modules": [
+                "test_matrix_sqrt"
+              ],
               "directory": "tests",
               "parallel": true,
               "exclusive_modules": [

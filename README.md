@@ -307,7 +307,11 @@ The default run also discovers every `tests/test_*.py` module in the `unit`
 suite. Failures fail the overall command; optional dependencies and platform
 checks retain their prerequisite skips. `--suite unit` runs only Python tests;
 `--skip-unit-tests` runs only guest regressions. Both options also work with
-`runall.bat`. Unit diagnostics and status appear under `tests/unit_tests.txt`,
+`runall.bat`. Modules in a unittest segment's `opt_in_modules` run only when
+named with `--enable-unit-test MODULE` (repeatable); `--list` shows them.
+`test_matrix_sqrt` is opt-in because it compiles `c_tests/mm.c` natively with
+a sanitizer, which can take minutes on small hosts under a parallel run.
+Unit diagnostics and status appear under `tests/unit_tests.txt`,
 `tests/unit_tests.txt.stderr`, and `runall_results.json` (or `--output-dir`).
 Unit diagnostics have no
 historical baseline; guest transcripts and baseline checks are retained.

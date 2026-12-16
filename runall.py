@@ -69,6 +69,7 @@ class Case:
     timing: bool = False
     priority: int = 0
     optional: bool = False
+    opt_in: bool = False
     build_hint: str = ''
     guest_safe: bool = False
 
@@ -160,7 +161,8 @@ def make_cases(profile, root):
                         add(Case(sid + '/' + name, sid, suite.get('cwd', '.'),
                             [Step(binary=sys.executable, args=arguments, host=True)],
                             serial=not segment.get('parallel', False) or module in exclusive,
-                            app=module, guest_safe=module in segment.get('guest_safe_modules', [])), segment)
+                            app=module, guest_safe=module in segment.get('guest_safe_modules', []),
+                            opt_in=module in segment.get('opt_in_modules', [])), segment)
                 continue
             if kind == 'script':
                 add(Case(sid + '/runall', sid, suite.get('cwd', '.'),
@@ -931,6 +933,8 @@ def main(argv=None, root=None):
     parser.add_argument('--no-compare', action='store_true', help='Check execution only, without historical text baselines')
     parser.add_argument('--skip-missing', action='store_true', help='Explicitly report missing test binaries as skipped')
     parser.add_argument('--skip-unit-tests', action='store_true', help='Skip configured host Python unittest discovery')
+    parser.add_argument('--enable-unit-test', action='append', default=[], metavar='MODULE',
+                        help='Also run an opt-in unit test module (repeatable); --list shows them')
     parser.add_argument('--list', action='store_true', help='List tests and exclusive barriers without executing')
     parser.add_argument('--emulator', help='Override the host executable path')
     parser.add_argument('--emulator-arg', action='append', default=[], help='Extra emulator argument; use --emulator-arg=-h:200')
@@ -944,6 +948,7 @@ def main(argv=None, root=None):
     variants = list(config['profiles']) if args.variant == 'all' else [args.variant]
     plans = []
     suite_names = set()
+    opt_in_modules = set()
     for variant in variants:
         profile = config['profiles'][variant]
         all_cases = make_cases(profile, root)
@@ -951,11 +956,15 @@ def main(argv=None, root=None):
         cases = [c for c in all_cases if (not args.suite or c.suite in args.suite)
                  and (not args.only or any(fnmatch.fnmatchcase(c.name, x) or fnmatch.fnmatchcase(c.app, x) for x in args.only))
                  and (not args.opt or c.opt in args.opt)
-                 and (not args.skip_unit_tests or not any(step.host for step in c.steps))]
+                 and (not args.skip_unit_tests or not any(step.host for step in c.steps))
+                 and (not c.opt_in or c.app in args.enable_unit_test)]
+        opt_in_modules.update(c.app for c in all_cases if c.opt_in)
         # With all, a profile without the selected tests is left out.
         if cases: plans.append((variant, profile, cases, all_cases))
     if args.suite and set(args.suite) - suite_names:
         parser.error('Unknown suite; available: ' + ', '.join(sorted(suite_names)))
+    if set(args.enable_unit_test) - opt_in_modules:
+        parser.error('Unknown opt-in unit test; available: ' + (', '.join(sorted(opt_in_modules)) or 'none'))
     if not plans: parser.error('No tests selected')
     written = [path for _, profile, _, _ in plans for path in
                [profile.get('report', 'runall_results.json'), *(output['path'] for output in profile['outputs'])]]
@@ -972,6 +981,9 @@ def main(argv=None, root=None):
                 if c.reads: tags += ' [reads ' + ', '.join(c.reads) + ']'
                 if c.writes: tags += ' [writes ' + ', '.join(c.writes) + ']'
                 print(c.name + tags)
+            for c in all_cases:
+                if c.opt_in and c not in cases and (not args.suite or c.suite in args.suite):
+                    print(c.name + ' [opt-in: --enable-unit-test ' + c.app + ']')
         return 0
     filtered = bool(args.only or args.opt)
     if filtered and not args.no_compare: print('Filtered run: historical full-suite comparison disabled.')

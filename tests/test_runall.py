@@ -638,6 +638,25 @@ print('first')
         code, output = self.invoke('--variant', 'one', '--no-compare')
         self.assertEqual(code, 0, output)
 
+    def test_cli_opt_in_unit_tests_run_only_when_enabled(self):
+        (self.root/'tests').mkdir()
+        for name in ('test_fast', 'test_slow'):
+            (self.root/'tests'/(name + '.py')).write_text('import unittest\n')
+        config = {'default': 'demo', 'profiles': {'demo': {'name': 'demo', 'suites': [{'id': 'unit', 'segments': [
+            {'kind': 'unittest', 'parallel': True, 'opt_in_modules': ['test_slow']}]}],
+            'outputs': [{'path': 'unit.txt', 'suites': ['unit']}]}}}
+        (self.root/'test_suites.json').write_text(json.dumps(config))
+        code, output = self.invoke('--list')
+        self.assertEqual(code, 0, output)
+        self.assertIn('unit/test_fast [', output)
+        self.assertIn('unit/test_slow [opt-in: --enable-unit-test test_slow]', output)
+        code, output = self.invoke('--list', '--enable-unit-test', 'test_slow')
+        self.assertEqual(code, 0, output)
+        self.assertNotIn('opt-in', output)
+        self.assertIn('unit/test_slow [', output)
+        with self.assertRaises(SystemExit):
+            self.invoke('--list', '--enable-unit-test', 'test_fast')
+
     def test_cli_baseline_comparison_and_runtime_failures(self):
         (self.root/'test_suites.json').write_text(json.dumps(self.config()))
         self.script('echo.py', 'print("hello")\n')
