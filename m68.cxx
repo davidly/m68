@@ -29,6 +29,7 @@
 */
 
 #include <stdint.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <string.h>
 #include <assert.h>
@@ -114,7 +115,7 @@ using namespace std::chrono;
     #define ELF_MACHINE_ISA 0xb7
     #define APP_NAME "ARMOS"
     #define LOGFILE_NAME "armos.log"
-    #define REG_FORMAT "%lld"
+    #define REG_FORMAT "%" PRId64
     #define REG_TYPE uint64_t
     #define SIGNED_REG_TYPE int64_t
     #define ACCESS_REG( x ) cpu.regs[ x ]
@@ -139,7 +140,7 @@ using namespace std::chrono;
     #define ELF_MACHINE_ISA 0xf3
     #define APP_NAME "RVOS"
     #define LOGFILE_NAME "rvos.log"
-    #define REG_FORMAT "%lld"
+    #define REG_FORMAT "%" PRId64
     #define REG_TYPE uint64_t
     #define SIGNED_REG_TYPE int64_t
     #define ACCESS_REG( x ) cpu.regs[ x ]
@@ -164,7 +165,7 @@ using namespace std::chrono;
     #define ELF_MACHINE_ISA 4
     #define APP_NAME "M68"
     #define LOGFILE_NAME "m68.log"
-    #define REG_FORMAT "%d"
+    #define REG_FORMAT "%" PRId32
     #define REG_TYPE uint32_t
     #define SIGNED_REG_TYPE int32_t
     #define ACCESS_REG( x ) cpu.dregs[ x ].l
@@ -189,7 +190,7 @@ using namespace std::chrono;
     #define ELF_MACHINE_ISA 2
     #define APP_NAME "SPARCOS"
     #define LOGFILE_NAME "sparcos.log"
-    #define REG_FORMAT "%d"
+    #define REG_FORMAT "%" PRId32
     #define REG_TYPE uint32_t
     #define SIGNED_REG_TYPE int32_t
     #define ACCESS_REG( x ) cpu.Sparc_reg( x )
@@ -214,7 +215,7 @@ using namespace std::chrono;
     #define ELF_MACHINE_ISA 0x3e
     #define APP_NAME "X64OS"
     #define LOGFILE_NAME "x64os.log"
-    #define REG_FORMAT "%lld"
+    #define REG_FORMAT "%" PRId64
     #define REG_TYPE uint64_t
     #define SIGNED_REG_TYPE int64_t
     #define ACCESS_REG( x ) cpu.regs[ x ].q
@@ -239,7 +240,7 @@ using namespace std::chrono;
     #define ELF_MACHINE_ISA 3
     #define APP_NAME "X32OS"
     #define LOGFILE_NAME "x32os.log"
-    #define REG_FORMAT "%d"
+    #define REG_FORMAT "%" PRId32
     #define REG_TYPE uint32_t
     #define SIGNED_REG_TYPE int32_t
     #define ACCESS_REG( x ) cpu.regs[ x ].d
@@ -2483,11 +2484,11 @@ void emulator_invoke_svc( CPUClass & cpu )
     }
 #elif defined( X64OS )
     syscall_id = MapX64ToRiscV( syscall_id );
-    tracer.Trace( "mapped x64 syscall %llu to %llu\n", ACCESS_REG( REG_SYSCALL ), syscall_id );
+    tracer.Trace( "mapped x64 syscall %" PRIu64 " to %" PRIu64 "\n", ACCESS_REG( REG_SYSCALL ), syscall_id );
     if ( 0 == syscall_id )
     {
-        printf( "unable to find an X64 mapping for syscall %llu\n", ACCESS_REG( REG_SYSCALL ) );
-        tracer.Trace( "unable to find an X64 mapping for syscall %llu\n", ACCESS_REG( REG_SYSCALL ) );
+        printf( "unable to find an X64 mapping for syscall %" PRIu64 "\n", ACCESS_REG( REG_SYSCALL ) );
+        tracer.Trace( "unable to find an X64 mapping for syscall %" PRIu64 "\n", ACCESS_REG( REG_SYSCALL ) );
     }
 #elif defined( X32OS )
     syscall_id = MapX32ToRiscV( syscall_id );
@@ -2607,7 +2608,7 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case emulator_sys_print_int64:
         {
-            printf( REG_FORMAT, ACCESS_REG( REG_ARG0 ) );
+            printf( REG_FORMAT, (SIGNED_REG_TYPE) ACCESS_REG( REG_ARG0 ) );
             fflush( stdout );
             update_result_errno( cpu, 0 );
             break;
@@ -5835,9 +5836,9 @@ void emulator_invoke_svc( CPUClass & cpu )
             tracer.Trace( "error; ecall invoked with unknown command %u = %#x, a0 %#x, a1 %#x, a2 %#x\n",
                           syscall_id, syscall_id, ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ), ACCESS_REG( REG_ARG2 ) );
 #else
-            printf( "error; ecall invoked with unknown command %llu = %llx, a0 %#llx, a1 %#llx, a2 %#llx\n",
+            printf( "error; ecall invoked with unknown command %" PRIu64 " = %" PRIx64 ", a0 %#" PRIx64 ", a1 %#" PRIx64 ", a2 %#" PRIx64 "\n",
                     syscall_id, syscall_id, ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ), ACCESS_REG( REG_ARG2 ) );
-            tracer.Trace( "error; ecall invoked with unknown command %llu = %llx, a0 %#llx, a1 %#llx, a2 %#llx\n",
+            tracer.Trace( "error; ecall invoked with unknown command %" PRIu64 " = %" PRIx64 ", a0 %#" PRIx64 ", a1 %#" PRIx64 ", a2 %#" PRIx64 "\n",
                           syscall_id, syscall_id, ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ), ACCESS_REG( REG_ARG2 ) );
 #endif
             fflush( stdout );
@@ -6116,8 +6117,8 @@ void emulator_hard_termination( CPUClass & cpu, const char *pcerr, uint64_t erro
 
     printf( "hard termination!!!\n" );
 
-    tracer.Trace( "%s (%s) fatal error: %s %0llx\n", APP_NAME, target_platform(), pcerr, error_value );
-    printf( "%s (%s) fatal error: %s %0llx\n", APP_NAME, target_platform(), pcerr, error_value );
+    tracer.Trace( "%s (%s) fatal error: %s %0" PRIx64 "\n", APP_NAME, target_platform(), pcerr, error_value );
+    printf( "%s (%s) fatal error: %s %0" PRIx64 "\n", APP_NAME, target_platform(), pcerr, error_value );
 
     uint64_t offset = 0;
 #if defined( M68 ) || defined( SPARCOS ) || defined( X32OS )
@@ -6130,17 +6131,17 @@ void emulator_hard_termination( CPUClass & cpu, const char *pcerr, uint64_t erro
 
     if ( psymbol[ 0 ] )
     {
-        tracer.Trace( "pc: %llx %s + %llx\n", REG_PROGRAM_COUNTER, psymbol, offset );
-        printf( "pc: %llx %s + %llx\n", (uint64_t) REG_PROGRAM_COUNTER, psymbol, offset );
+        tracer.Trace( "pc: %" PRIx64 " %s + %" PRIx64 "\n", (uint64_t) REG_PROGRAM_COUNTER, psymbol, offset );
+        printf( "pc: %" PRIx64 " %s + %" PRIx64 "\n", (uint64_t) REG_PROGRAM_COUNTER, psymbol, offset );
     }
     else
     {
-        tracer.Trace( "pc: %llx\n", REG_PROGRAM_COUNTER );
-        printf( "pc: %llx\n", (uint64_t) REG_PROGRAM_COUNTER );
+        tracer.Trace( "pc: %" PRIx64 "\n", (uint64_t) REG_PROGRAM_COUNTER );
+        printf( "pc: %" PRIx64 "\n", (uint64_t) REG_PROGRAM_COUNTER );
     }
 
-    tracer.Trace( "address space %llx to %llx\n", (uint64_t) g_base_address, (uint64_t) g_base_address + memory.size() );
-    printf( "address space %llx to %llx\n", (uint64_t) g_base_address, (uint64_t) g_base_address + memory.size() );
+    tracer.Trace( "address space %" PRIx64 " to %" PRIx64 "\n", (uint64_t) g_base_address, (uint64_t) g_base_address + memory.size() );
+    printf( "address space %" PRIx64 " to %" PRIx64 "\n", (uint64_t) g_base_address, (uint64_t) g_base_address + memory.size() );
 
     tracer.Trace( "  " );
     printf( "  " );
@@ -6188,8 +6189,8 @@ void emulator_hard_termination( CPUClass & cpu, const char *pcerr, uint64_t erro
 
     for ( size_t i = 0; i < 16; i++ )
     {
-        tracer.Trace( "%4s: %16llx, ", x64_register_names[ i ], ACCESS_REG( i ) );
-        printf( "%4s: %16llx, ", x64_register_names[ i ], ACCESS_REG( i ) );
+        tracer.Trace( "%4s: %16" PRIx64 ", ", x64_register_names[ i ], ACCESS_REG( i ) );
+        printf( "%4s: %16" PRIx64 ", ", x64_register_names[ i ], ACCESS_REG( i ) );
 
         if ( 3 == ( i & 3 ) )
         {
@@ -6229,14 +6230,14 @@ void emulator_hard_termination( CPUClass & cpu, const char *pcerr, uint64_t erro
     for ( size_t i = 0; i < 32; i++ )
     {
 #ifdef ARMOS
-        tracer.Trace( "%02zu: %16llx, ", i, ACCESS_REG( i ) );
-        printf( "%02zu: %16llx, ", i, ACCESS_REG( i ) );
+        tracer.Trace( "%02zu: %16" PRIx64 ", ", i, ACCESS_REG( i ) );
+        printf( "%02zu: %16" PRIx64 ", ", i, ACCESS_REG( i ) );
 #elif defined( SPARCOS )
         tracer.Trace( "%4s: %8x, ", sparc_register_names[ i ], ACCESS_REG( (uint32_t) i ) );
         printf( "%4s: %8x, ", sparc_register_names[ i ], ACCESS_REG( (uint32_t) i ) );
 #elif defined( RVOS )
-        tracer.Trace( "%4s: %16llx, ", riscv_register_names[ i ], ACCESS_REG( i ) );
-        printf( "%4s: %16llx, ", riscv_register_names[ i ], ACCESS_REG( i ) );
+        tracer.Trace( "%4s: %16" PRIx64 ", ", riscv_register_names[ i ], ACCESS_REG( i ) );
+        printf( "%4s: %16" PRIx64 ", ", riscv_register_names[ i ], ACCESS_REG( i ) );
 #endif
 
         if ( 3 == ( i & 3 ) )
@@ -10390,10 +10391,10 @@ static void elf_info32( FILE * fp, bool verbose )
     printf( "global info\n" );
     printf( "  flags: %#08x\n", ehead.flags );
 
-    printf( "  vm g_base_address %llx\n", (uint64_t) g_base_address );
-    printf( "  memory_size: %llx\n", (uint64_t) memory_size );
-    printf( "  g_stack_commit: %llx\n", (uint64_t) g_stack_commit );
-    printf( "  g_execution_address %llx\n", (uint64_t) g_execution_address );
+    printf( "  vm g_base_address %" PRIx64 "\n", (uint64_t) g_base_address );
+    printf( "  memory_size: %" PRIx64 "\n", (uint64_t) memory_size );
+    printf( "  g_stack_commit: %" PRIx64 "\n", (uint64_t) g_stack_commit );
+    printf( "  g_execution_address %" PRIx64 "\n", (uint64_t) g_execution_address );
 } //elf_info32
 
 static void elf_info( const char * pimage, bool verbose )
@@ -10442,13 +10443,13 @@ static void elf_info( const char * pimage, bool verbose )
     printf( "header fields:\n" );
     printf( "  bit_width: %u\n", ehead.bit_width );
     printf( "  type: %u\n", ehead.type );
-    printf( "  entry address: %llx\n", ehead.entry_point );
+    printf( "  entry address: %" PRIx64 "\n", ehead.entry_point );
     printf( "  program entries: %u\n", ehead.program_header_table_entries );
     printf( "  program header entry size: %u\n", ehead.program_header_table_size );
-    printf( "  program offset: %llu == %llx\n", ehead.program_header_table, ehead.program_header_table );
+    printf( "  program offset: %" PRIu64 " == %" PRIx64 "\n", ehead.program_header_table, ehead.program_header_table );
     printf( "  section entries: %u\n", ehead.section_header_table_entries );
     printf( "  section header entry size: %u\n", ehead.section_header_table_size );
-    printf( "  section offset: %llu == %llx\n", ehead.section_header_table, ehead.section_header_table );
+    printf( "  section offset: %" PRIu64 " == %" PRIx64 "\n", ehead.section_header_table, ehead.section_header_table );
     printf( "  flags: %x\n", ehead.flags );
 
     g_execution_address = (REG_TYPE) ehead.entry_point;
@@ -10472,12 +10473,12 @@ static void elf_info( const char * pimage, bool verbose )
 
         printf( "  %2u", ph );
         printf( " %-10s", head.show_type() );
-        printf( " %08llx", head.offset_in_image );
-        printf( " %08llx", head.virtual_address );
-        printf( " %08llx", head.physical_address );
-        printf( " %08llx", head.file_size );
-        printf( " %08llx", head.memory_size );
-        printf( " %08llx", head.alignment );
+        printf( " %08" PRIx64, head.offset_in_image );
+        printf( " %08" PRIx64, head.virtual_address );
+        printf( " %08" PRIx64, head.physical_address );
+        printf( " %08" PRIx64, head.file_size );
+        printf( " %08" PRIx64, head.memory_size );
+        printf( " %08" PRIx64, head.alignment );
         printf( "  %s\n", head.show_flags() );
 
         uint64_t just_past = head.physical_address + head.memory_size;
@@ -10549,10 +10550,10 @@ static void elf_info( const char * pimage, bool verbose )
         printf( "  %2u", sh );
         printf( " %-20s", & shstr_table[ head.name_offset ] );
         printf( " %-32s", head.show_type() );
-        printf( " %08llx", head.address );
-        printf( " %08llx", head.offset );
-        printf( " %08llx", head.size );
-        printf( " %#llx / %s\n", head.flags, head.show_flags() );
+        printf( " %08" PRIx64, head.address );
+        printf( " %08" PRIx64, head.offset );
+        printf( " %08" PRIx64, head.size );
+        printf( " %#" PRIx64 " / %s\n", head.flags, head.show_flags() );
 
         if ( 2 == head.type ) // symbol table
         {
@@ -10576,8 +10577,8 @@ static void elf_info( const char * pimage, bool verbose )
                     printf( "     info:  %x == %s\n",   sym_entry.info, sym_entry.show_info() );
                     printf( "     other: %x == %s\n",   sym_entry.other, sym_entry.show_other() );
                     printf( "     shndx: %x\n",   sym_entry.shndx );
-                    printf( "     value: %llx\n", sym_entry.value );
-                    printf( "     size:  %llu\n", sym_entry.size );
+                    printf( "     value: %" PRIx64 "\n", sym_entry.value );
+                    printf( "     size:  %" PRIu64 "\n", sym_entry.size );
                 }
             }
         }
@@ -10603,10 +10604,10 @@ static void elf_info( const char * pimage, bool verbose )
     printf( "    RV TSO memory consistency: %s\n", ( ehead.flags & 0x10 ) ? "yes" : "no" );
     printf( "    contains non-standard extensions: %s\n", ( ehead.flags & 0xff000000 ) ? "yes" : "no" );
 
-    printf( "  vm g_base_address %llx\n", (uint64_t) g_base_address );
-    printf( "  memory_size: %llx\n", (uint64_t) memory_size );
-    printf( "  g_stack_commit: %llx\n", (uint64_t) g_stack_commit );
-    printf( "  g_execution_address %llx\n", (uint64_t) g_execution_address );
+    printf( "  vm g_base_address %" PRIx64 "\n", (uint64_t) g_base_address );
+    printf( "  memory_size: %" PRIx64 "\n", (uint64_t) memory_size );
+    printf( "  g_stack_commit: %" PRIx64 "\n", (uint64_t) g_stack_commit );
+    printf( "  g_execution_address %" PRIx64 "\n", (uint64_t) g_execution_address );
 #endif
 } //elf_info
 
