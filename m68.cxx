@@ -74,6 +74,9 @@
     #endif
 
     #include <dirent.h>
+    #if defined( __sparc__ ) && !defined( __arch64__ )
+        #include <asm/unistd.h>
+    #endif
     #include <sys/times.h>
     #include <sys/resource.h>
     #if !defined( __APPLE__ ) && !defined( __mc68000__ )
@@ -1317,18 +1320,20 @@ static int fill_pstat_windows( int descriptor, struct stat_linux_syscall * pstat
 
         if ( !ok && ( descriptor > 0 ) )
         {
-            struct _stat statbuf;
-            int result = _fstat( descriptor, &statbuf );
+            struct _stat64 statbuf;
+            int result = _fstat64( descriptor, &statbuf );
             if ( 0 == result )
             {
                 pstat->st_mtim.tv_sec = statbuf.st_mtime;
-                data.nFileSizeLow = statbuf.st_size;
+                data.nFileSizeLow = (uint32_t) statbuf.st_size;
+                data.nFileSizeHigh = (uint32_t) ( (uint64_t) statbuf.st_size >> 32 );
+                pstat->st_mode = statbuf.st_mode;
             }
             else
                 return -1;
         }
 
-        pstat->st_size = data.nFileSizeLow;
+        pstat->st_size = ( (uint64_t) data.nFileSizeHigh << 32 ) | data.nFileSizeLow;
     }
 
     pstat->st_mode |= 0x1ff;
@@ -1364,7 +1369,7 @@ typedef int clockid_t;
 
 static const char * get_clockid( clockid_t clockid )
 {
-    if ( clockid < _countof( clockids ) )
+    if ( clockid >= 0 && clockid < _countof( clockids ) )
         return clockids[ clockid ];
     return "unknown";
 } //get_clockid
@@ -1388,6 +1393,12 @@ static int msc_clock_gettime( clockid_t clockid, struct timespec_syscall * tv )
         diff = duration_cast<std::chrono::nanoseconds>( tNow - g_tAppStart ).count();
     }
 
+    else
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
     tv->tv_sec = diff / 1000000000ULL;
     tv->tv_nsec = diff % 1000000000ULL;
 
@@ -1397,38 +1408,38 @@ static int msc_clock_gettime( clockid_t clockid, struct timespec_syscall * tv )
 #endif
 
 #ifdef __mc68000__
-extern "C" int clock_gettime( clockid_t id, struct timespec * res );
+extern "C" long syscall( long number, ... );
 #endif
 
-static int gettimeofday( linux_timeval * tp )
+static int read_guest_clock( int id, timespec_syscall & value )
 {
-#if 1
-
 #ifdef _WIN32
-    struct timespec_syscall tv;
-    msc_clock_gettime( CLOCK_REALTIME, &tv );
-    tp->tv_sec = tv.tv_sec;
-    tp->tv_usec = tv.tv_nsec / 1000;
+    return msc_clock_gettime( id, &value );
+#elif defined( __mc68000__ )
+    // The Newlib clock_gettime shim always asks for realtime. Preserve the
+    // requested clock ID and both 64-bit fields when running nested instead.
+    return (int) syscall( SYS_clock_gettime, id, &value );
 #else
-    struct timespec local_ts; // this varies in size from platform to platform
-    int result = clock_gettime( CLOCK_REALTIME, & local_ts );
-    tp->tv_sec = local_ts.tv_sec;
-    tp->tv_usec = local_ts.tv_nsec / 1000;
+#ifdef __APPLE__
+    // Guest IDs are Linux values, independent of the host clock constants.
+    switch ( id )
+    {
+        case 0: case 5: id = CLOCK_REALTIME; break;
+        case 1: case 6: id = CLOCK_MONOTONIC; break;
+        case 2: id = CLOCK_PROCESS_CPUTIME_ID; break;
+        case 3: id = CLOCK_THREAD_CPUTIME_ID; break;
+        case 4: id = CLOCK_MONOTONIC_RAW; break;
+        default: errno = EINVAL; return -1;
+    }
 #endif
-
-#else
-    // the older GCC chrono implementations are built on time(), which this calls but
-    // has only second resolution. So the microseconds returned here are lost.
-    // All other C++ implementations do the right thing.
-
-    namespace sc = std::chrono;
-    sc::system_clock::duration d = sc::system_clock::now().time_since_epoch();
-    sc::seconds s = sc::duration_cast<sc::seconds>( d );
-    tp->tv_sec = s.count();
-    tp->tv_usec = sc::duration_cast<sc::microseconds>( d - s ).count();
-#endif
+    struct timespec ts;
+    if ( clock_gettime( id, &ts ) != 0 )
+        return -1;
+    value.tv_sec = ts.tv_sec;
+    value.tv_nsec = ts.tv_nsec;
     return 0;
-} //gettimeofday
+#endif
+} //read_guest_clock
 
 /*
     lflag        linux   macos
@@ -1944,6 +1955,7 @@ static const SysCall syscalls[] =
     { "SYS_statx", SYS_statx },
     { "SYS_rseq", SYS_rseq },
     { "SYS_clock_gettime64", SYS_clock_gettime64 },
+    { "SYS_clock_nanosleep_time64", SYS_clock_nanosleep_time64 },
     { "SYS_clone3", SYS_clone3 },
     { "SYS_open", SYS_open }, // only called for older systems
     { "SYS_unlink", SYS_unlink }, // only called for older systems
@@ -2189,6 +2201,7 @@ static const SyscalltoRV X64ToRiscV[] = // per https://gpages.juszkiewicz.com.pl
     { 292, SYS_pipe2 },
     { 302, SYS_prlimit64 },
     { 318, SYS_getrandom },
+    { 332, SYS_statx },
     { 334, SYS_rseq },
     { 435, SYS_clone3 },
     { 0x2002, emulator_sys_trace_instructions }, // same value
@@ -2293,6 +2306,7 @@ static const SyscalltoRV X32ToRiscV[] = // per https://gpages.juszkiewicz.com.pl
     { 384, emulator_sys_x32_x64_arch_prctl },
     { 386, SYS_rseq },
     { 403, SYS_clock_gettime64 },
+    { 407, SYS_clock_nanosleep_time64 },
     { 435, SYS_clone3 },
     { 0x2002, emulator_sys_trace_instructions }, // same value
 };
@@ -2335,9 +2349,10 @@ static const StoRV SparcToRiscV[] = // per https://gpages.juszkiewicz.com.pl/sys
     { 95, SYS_fsync },
     { 102, SYS_sigaction },
     { 103, SYS_rt_sigprocmask },
-    { 113, SYS_clock_gettime },
+    { 116, SYS_gettimeofday },
     { 117, SYS_getrusage },
     { 119, SYS_getcwd },
+    { 121, SYS_writev },
     { 136, SYS_mkdir },
     { 137, SYS_rmdir },
     { 143, SYS_gettid },
@@ -2350,8 +2365,11 @@ static const StoRV SparcToRiscV[] = // per https://gpages.juszkiewicz.com.pl/sys
     { 217, SYS_clone },
     { 230, emulator_sys__newselect },
     { 236, emulator_sys__llseek },
+    { 249, SYS_nanosleep },
     { 250, SYS_mremap },
     { 253, SYS_fdatasync },
+    { 257, SYS_clock_gettime },
+    { 259, SYS_clock_nanosleep },
     { 284, SYS_openat },
     { 285, SYS_mkdirat },
     { 290, SYS_unlinkat },
@@ -2364,7 +2382,7 @@ static const StoRV SparcToRiscV[] = // per https://gpages.juszkiewicz.com.pl/sys
     { 347, SYS_getrandom },
     { 360, SYS_statx },
     { 403, SYS_clock_gettime64 },
-    { 407, SYS_clock_nanosleep }, // really, SYS_clock_nanosleep_time64, but here that's redundant
+    { 407, SYS_clock_nanosleep_time64 },
     { 413, SYS_pselect6 }, // SYS_pselect6_time64, which is the same here
     { 422, SYS_futex }, // really SYS_futex_time64, but here that's redundant
     { 0x2002, emulator_sys_trace_instructions }, // same value
@@ -2401,6 +2419,174 @@ static void update_result_errno( CPUClass & cpu, SIGNED_REG_TYPE result )
     }
 } //update_result_errno
 
+// Validate the entire guest range before forming a host pointer. A guest may
+// have wider addresses or weaker alignment requirements than the host.
+static bool guest_range( REG_TYPE address, uint64_t length )
+{
+    if ( !length )
+        return true;
+    uint64_t offset = address - g_base_address;
+    if ( address && address >= g_base_address && offset < memory.size() && length <= memory.size() - offset )
+        return true;
+    errno = EFAULT;
+    return false;
+}
+
+template <typename T> static int store_guest( CPUClass & cpu, REG_TYPE address, const T & value )
+{
+    if ( !guest_range( address, sizeof( value ) ) )
+        return -1;
+    memcpy( cpu.getmem( address ), &value, sizeof( value ) );
+    return 0;
+}
+
+static int64_t guest_seek( int fd, int64_t offset, int origin )
+{
+    if ( fd < 0 ) { errno = EBADF; return -1; }
+#ifdef __APPLE__
+    // Darwin assigns the sparse-file seek modes in the opposite order.
+    if ( origin == 3 ) origin = SEEK_DATA;
+    else if ( origin == 4 ) origin = SEEK_HOLE;
+#endif
+#ifdef _WIN32
+    // The CRT invokes its invalid-parameter handler for unsupported modes.
+    if ( origin < 0 || origin > 2 ) { errno = EINVAL; return -1; }
+    return _lseeki64( fd, offset, origin );
+#elif defined( __mc68000__ )
+    // The outer emulator implements _llseek even though Newlib off_t is narrow.
+    int64_t position;
+    if ( syscall( emulator_sys__llseek, fd, (uint32_t) ( (uint64_t) offset >> 32 ), (uint32_t) offset, &position, origin ) < 0 )
+        return -1;
+    return position;
+#elif defined( __linux__ ) && defined( __USE_LARGEFILE64 )
+    return lseek64( fd, offset, origin );
+#else
+    if ( (off_t) offset != offset ) { errno = EOVERFLOW; return -1; }
+    return lseek( fd, (off_t) offset, origin );
+#endif
+}
+
+static SIGNED_REG_TYPE guest_writev( CPUClass & cpu, int fd, REG_TYPE address, int count )
+{
+#if defined( M68 ) || defined( X32OS ) || defined( SPARCOS )
+    using GuestVec = iovec_syscall32;
+#else
+    using GuestVec = iovec_syscall64;
+#endif
+    if ( fd < 0 ) { errno = EBADF; return -1; }
+    if ( count < 0 || count > 1024 ) { errno = EINVAL; return -1; }
+    if ( !count ) return 0;
+    if ( !guest_range( address, count * sizeof( GuestVec ) ) ) return -1;
+
+#if defined( _WIN32 ) || defined( __mc68000__ )
+    struct HostVec { uint8_t * iov_base; size_t iov_len; };
+#else
+    using HostVec = struct iovec;
+#endif
+    vector<HostVec> vectors( count );
+    for ( int i = 0; i < count; ++i )
+    {
+        GuestVec v;
+        memcpy( &v, cpu.getmem( address ) + i * sizeof( v ), sizeof( v ) );
+        v.swap_endianness();
+        if ( (SIGNED_REG_TYPE) v.iov_len < 0 ) { errno = EINVAL; return -1; }
+        if ( !guest_range( v.iov_base, v.iov_len ) ) return -1;
+        vectors[i].iov_base = v.iov_len ? cpu.getmem( v.iov_base ) : nullptr;
+        vectors[i].iov_len = (size_t) v.iov_len;
+    }
+#if defined( _WIN32 ) || defined( __mc68000__ )
+    // No native writev. Preserve progress across short writes and later errors.
+    SIGNED_REG_TYPE total = 0;
+    for ( const auto & v : vectors )
+    {
+        if ( !v.iov_len ) continue;
+        size_t len = min( v.iov_len, (size_t) ( 0x7ffff000 - total ) );
+        if ( !len ) break;
+#ifdef _WIN32
+        int n = fd <= 2 ? (int) WinWrite( fd, v.iov_base, (int) len ) : write( fd, v.iov_base, (unsigned) len );
+#else
+        int n = write( fd, v.iov_base, len );
+#endif
+        if ( n < 0 ) return total ? total : -1;
+        total += n;
+        if ( (size_t) n < len ) break;
+    }
+    return total;
+#else
+    return (SIGNED_REG_TYPE) writev( fd, vectors.data(), count );
+#endif
+}
+
+static int guest_getrusage( CPUClass & cpu, int who, REG_TYPE address )
+{
+    if ( who != 0 && who != -1 && who != 1 ) { errno = EINVAL; return -1; }
+#if defined( M68 )
+    m68_rusage usage = {};
+#elif defined( X32OS ) || defined( SPARCOS )
+    linux_rusage32 usage = {};
+#else
+    linux_rusage64 usage = {};
+#endif
+    uint64_t user_us = 0, system_us = 0;
+#ifdef _WIN32
+    // There are no terminated child process counters in the Windows emulation.
+    if ( who != -1 )
+    {
+        FILETIME created, exited, kernel, user;
+        BOOL ok = who == 1 ? GetThreadTimes( GetCurrentThread(), &created, &exited, &kernel, &user )
+                           : GetProcessTimes( GetCurrentProcess(), &created, &exited, &kernel, &user );
+        if ( !ok ) { errno = EIO; return -1; }
+        user_us = ( ( (uint64_t) user.dwHighDateTime << 32 ) | user.dwLowDateTime ) / 10;
+        system_us = ( ( (uint64_t) kernel.dwHighDateTime << 32 ) | kernel.dwLowDateTime ) / 10;
+    }
+#else
+#if defined( __sparc__ ) && !defined( __arch64__ )
+    // uClibc time64 passes the buffer straight through to the time32 kernel ABI.
+    linux_rusage32 host = {};
+    if ( syscall( __NR_getrusage, who, &host ) != 0 ) return -1;
+#else
+    struct rusage host = {};
+    if ( getrusage( who, &host ) != 0 ) return -1;
+#endif
+    user_us = (uint64_t) host.ru_utime.tv_sec * 1000000 + host.ru_utime.tv_usec;
+    system_us = (uint64_t) host.ru_stime.tv_sec * 1000000 + host.ru_stime.tv_usec;
+#if !defined( __mc68000__ ) && !defined( M68 )
+    auto word = []( uint64_t value ) -> REG_TYPE {
+        return sizeof( REG_TYPE ) == 4 ? swap_endian32( (uint32_t) value ) : (REG_TYPE) swap_endian64( value );
+    };
+    usage.ru_maxrss = word( host.ru_maxrss );
+    usage.ru_ixrss = word( host.ru_ixrss );
+    usage.ru_idrss = word( host.ru_idrss );
+    usage.ru_isrss = word( host.ru_isrss );
+    usage.ru_minflt = word( host.ru_minflt );
+    usage.ru_majflt = word( host.ru_majflt );
+    usage.ru_nswap = word( host.ru_nswap );
+    usage.ru_inblock = word( host.ru_inblock );
+    usage.ru_oublock = word( host.ru_oublock );
+    usage.ru_msgsnd = word( host.ru_msgsnd );
+    usage.ru_msgrcv = word( host.ru_msgrcv );
+    usage.ru_nsignals = word( host.ru_nsignals );
+    usage.ru_nvcsw = word( host.ru_nvcsw );
+    usage.ru_nivcsw = word( host.ru_nivcsw );
+#endif
+#endif
+    auto set_time = []( decltype(usage.ru_utime) & tv, uint64_t us ) {
+#if defined( X32OS ) || defined( SPARCOS )
+        tv.tv_sec = swap_endian32( (uint32_t) ( us / 1000000 ) );
+#else
+        tv.tv_sec = swap_endian64( us / 1000000 );
+#endif
+#if defined( X32OS ) || defined( SPARCOS ) || defined( M68 )
+        tv.tv_usec = swap_endian32( (uint32_t) ( us % 1000000 ) );
+#else
+        tv.tv_usec = swap_endian64( us % 1000000 );
+#endif
+    };
+    set_time( usage.ru_utime, user_us );
+    set_time( usage.ru_stime, system_us );
+    return store_guest( cpu, address, usage );
+}
+
 void send_character( uint8_t c )
 {
     SetBinaryMode bm( 10 == c );
@@ -2409,9 +2595,6 @@ void send_character( uint8_t c )
 
 static struct linux_user_desc g_user_desc;
 
-#ifdef __mc68000__
-extern "C" long syscall( long number, ... );
-#endif
 
 #ifdef __APPLE__
 int macos_pipe2( int pipefd[2] )
@@ -2648,12 +2831,13 @@ void emulator_invoke_svc( CPUClass & cpu )
             int descriptor = (int) ACCESS_REG( REG_ARG0 );
             uint32_t offset_hi = (uint32_t) ACCESS_REG( REG_ARG1 );
             uint32_t offset_lo = (uint32_t) ACCESS_REG( REG_ARG2 );
-            uint64_t offset = ( ( (uint64_t) offset_hi ) << 32 ) | offset_lo;
-            int64_t * presult = (int64_t *) cpu.getmem( ACCESS_REG( REG_ARG3 ) );
-            int origin = (int) ACCESS_REG( REG_ARG4 );
-            long result = lseek( descriptor, (long) offset, origin );
-            *presult = swap_endian64( result );
-            update_result_errno( cpu, result );
+            int64_t offset = (int64_t) ( ( (uint64_t) offset_hi << 32 ) | offset_lo );
+            int64_t result = guest_seek( descriptor, offset, (int) ACCESS_REG( REG_ARG4 ) );
+            // _llseek returns status in the register and the position through arg3.
+            if ( result < 0 )
+                update_result_errno( cpu, -1 );
+            else
+                update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG3 ), swap_endian64( result ) ) );
             break;
         }
         case emulator_sys_poll:
@@ -2739,48 +2923,57 @@ void emulator_invoke_svc( CPUClass & cpu )
             break;
         }
         case SYS_nanosleep:
-        {
-            const struct timespec_syscall * request = (const struct timespec_syscall *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-#ifdef X32OS
-            struct timespec_syscall_x32 local_request = * (struct timespec_syscall_x32 *) request;
-            local_request.tv_sec = swap_endian32( local_request.tv_sec );
-            local_request.tv_nsec = swap_endian32( local_request.tv_nsec );
-#else
-            struct timespec_syscall local_request = * request;
-            local_request.tv_sec = swap_endian64( local_request.tv_sec );
-            local_request.tv_nsec = swap_endian64( local_request.tv_nsec );
-#endif //X32OS
-
-            uint64_t ms = local_request.tv_sec * 1000 + local_request.tv_nsec / 1000000;
-            tracer.Trace( "  nanosleep sec %llu, nsec %llu == %llu ms\n", (uint64_t) local_request.tv_sec, (uint64_t) local_request.tv_nsec, ms );
-            sleep_ms( ms ); // ignore remain argument because there are no signals to wake the thread
-            update_result_errno( cpu, 0 );
-            break;
-        }
         case SYS_clock_nanosleep:
+        case SYS_clock_nanosleep_time64:
         {
-            clockid_t clockid = (clockid_t) ACCESS_REG( REG_ARG0 );
-            int flags = (int) ACCESS_REG( REG_ARG1 );
-            tracer.Trace( "  nanosleep id %d flags %x\n", clockid, flags );
-
-            const struct timespec_syscall * request = (const struct timespec_syscall *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
-            struct timespec_syscall * remain = 0;
-            if ( 0 != ACCESS_REG( REG_ARG3 ) )
-                remain = (struct timespec_syscall *) cpu.getmem( ACCESS_REG( REG_ARG3 ) );
-
-#ifdef X32OS
-            struct timespec_syscall_x32 local_request = * (struct timespec_syscall_x32 *) request;
-            local_request.tv_sec = swap_endian32( local_request.tv_sec );
-            local_request.tv_nsec = swap_endian32( local_request.tv_nsec );
-#else
-            struct timespec_syscall local_request = * request;
-            local_request.tv_sec = swap_endian64( local_request.tv_sec );
-            local_request.tv_nsec = swap_endian64( local_request.tv_nsec );
-#endif //X32OS
-
-            uint64_t ms = local_request.tv_sec * 1000 + local_request.tv_nsec / 1000000;
-            tracer.Trace( "  nanosleep sec %llu, nsec %llu == %llu ms\n", (uint64_t) local_request.tv_sec, (uint64_t) local_request.tv_nsec, ms );
-            sleep_ms( ms ); // ignore remain argument because there are no signals to wake the thread
+            bool plain = syscall_id == SYS_nanosleep;
+            int id = plain ? 0 : (int) ACCESS_REG( REG_ARG0 );
+            int flags = plain ? 0 : (int) ACCESS_REG( REG_ARG1 );
+            REG_TYPE address = plain ? ACCESS_REG( REG_ARG0 ) : ACCESS_REG( REG_ARG2 );
+            timespec_syscall request;
+#if defined( X32OS ) || defined( SPARCOS )
+            if ( syscall_id != SYS_clock_nanosleep_time64 )
+            {
+                timespec_syscall_x32 legacy;
+                if ( !guest_range( address, sizeof( legacy ) ) ) { update_result_errno( cpu, -1 ); break; }
+                memcpy( &legacy, cpu.getmem( address ), sizeof( legacy ) );
+                legacy.swap_endianness();
+                request.tv_sec = (int32_t) legacy.tv_sec;
+                request.tv_nsec = legacy.tv_nsec;
+            }
+            else
+#endif
+            {
+                if ( !guest_range( address, sizeof( request ) ) ) { update_result_errno( cpu, -1 ); break; }
+                memcpy( &request, cpu.getmem( address ), sizeof( request ) );
+                request.swap_endianness();
+            }
+            if ( request.tv_sec > INT64_MAX || request.tv_nsec >= 1000000000 || ( id != 0 && id != 1 && id != 7 ) )
+            {
+                errno = EINVAL;
+                update_result_errno( cpu, -1 );
+                break;
+            }
+            if ( flags & 1 ) // TIMER_ABSTIME
+            {
+                timespec_syscall now;
+                if ( read_guest_clock( id, now ) < 0 ) { update_result_errno( cpu, -1 ); break; }
+                if ( request.tv_sec < now.tv_sec || ( request.tv_sec == now.tv_sec && request.tv_nsec <= now.tv_nsec ) )
+                {
+                    update_result_errno( cpu, 0 );
+                    break;
+                }
+                request.tv_sec -= now.tv_sec;
+                if ( request.tv_nsec < now.tv_nsec ) { --request.tv_sec; request.tv_nsec += 1000000000; }
+                request.tv_nsec -= now.tv_nsec;
+            }
+            // Round up to the host helper's resolution and keep each delay in range.
+            while ( request.tv_sec >= 86400 )
+            {
+                sleep_ms( 86400000 );
+                request.tv_sec -= 86400;
+            }
+            sleep_ms( request.tv_sec * 1000 + ( request.tv_nsec + 999999 ) / 1000000 );
             update_result_errno( cpu, 0 );
             break;
         }
@@ -2943,40 +3136,26 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case SYS_gettimeofday:
         {
-            tracer.Trace( "  syscall command SYS_gettimeofday\n" );
-#ifdef X32OS
-            linux_timeval_x32 * ptimeval = (linux_timeval_x32 *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-#else
-            linux_timeval * ptimeval = (linux_timeval *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-#endif
+            REG_TYPE address = ACCESS_REG( REG_ARG0 );
+            REG_TYPE timezone_address = ACCESS_REG( REG_ARG1 );
             int result = 0;
-            if ( 0 != ptimeval )
+            if ( address )
             {
-                linux_timeval tv = {0};
-                result = gettimeofday( &tv );
-
-                if ( 0 == result )
+                timespec_syscall now;
+                result = read_guest_clock( 0, now );
+                if ( !result )
                 {
-                    ptimeval->tv_sec = static_cast<decltype(ptimeval->tv_sec )>( tv.tv_sec );
-                    ptimeval->tv_usec = static_cast<decltype(ptimeval->tv_usec )>( tv.tv_usec );
-
-#ifdef X32OS
-                    ptimeval->tv_sec = swap_endian32( (uint32_t) ptimeval->tv_sec );
-                    ptimeval->tv_usec = swap_endian32( (uint32_t) ptimeval->tv_usec );
-                    tracer.Trace( "    tv.tv_sec %#x, swapped %#x\n", tv.tv_sec, ptimeval->tv_sec );
-                    tracer.Trace( "    tv_usec %#x, swapped %lx\n", swap_endian32( ptimeval->tv_usec ), ptimeval->tv_usec );
+#if defined( X32OS ) || defined( SPARCOS )
+                    linux_timeval_x32 tv = { swap_endian32( (uint32_t) now.tv_sec ), swap_endian32( (uint32_t) ( now.tv_nsec / 1000 ) ) };
 #else
-                    ptimeval->tv_sec = swap_endian64( ptimeval->tv_sec );
-                    ptimeval->tv_usec = swap_endian64( ptimeval->tv_usec );
-                    tracer.Trace( "    tv.tv_sec %#llx, swapped %#llx\n", tv.tv_sec, ptimeval->tv_sec );
-                    tracer.Trace( "    tv_usec %#llx, swapped %#llx\n", swap_endian64( ptimeval->tv_usec ), ptimeval->tv_usec );
+                    linux_timeval tv = { swap_endian64( now.tv_sec ), swap_endian64( now.tv_nsec / 1000 ) };
 #endif
-
+                    result = store_guest( cpu, address, tv );
                 }
             }
-
-            tracer.Trace( "  returning result %d\n", result );
-            ACCESS_REG( REG_RESULT ) = result;
+            if ( !result && timezone_address ) // Linux struct timezone: two 32-bit integers, UTC
+                result = store_guest( cpu, timezone_address, uint64_t( 0 ) );
+            update_result_errno( cpu, result );
             break;
         }
         case emulator_sys_signal:
@@ -3129,18 +3308,14 @@ void emulator_invoke_svc( CPUClass & cpu )
         {
             tracer.Trace( "  syscall command SYS_lseek\n" );
             int descriptor = (int) ACCESS_REG( REG_ARG0 );
-            int offset = (int) ACCESS_REG( REG_ARG1 );
-            int origin = (int) ACCESS_REG( REG_ARG2 );
-            long result = -1;
-
-            if ( descriptor < 0 ) // Windows AVs in lseek in this case, and the Open Watcom 2 compiler C runtime does this after failing to open /etc/localtime
-                errno = 9; // bad file descriptor
-            else
+            int64_t offset = (SIGNED_REG_TYPE) ACCESS_REG( REG_ARG1 );
+            int64_t result = guest_seek( descriptor, offset, (int) ACCESS_REG( REG_ARG2 ) );
+            if ( sizeof( REG_TYPE ) == 4 && result > INT32_MAX )
             {
-                result = lseek( descriptor, offset, origin );
-                tracer.Trace( "  result of lseek: %#lx, error %d\n", result, ( -1 == result ) ? errno : 0 );
+                errno = EOVERFLOW;
+                result = -1;
             }
-            update_result_errno( cpu, result );
+            update_result_errno( cpu, (SIGNED_REG_TYPE) result );
             break;
         }
         case SYS_read:
@@ -3937,50 +4112,46 @@ void emulator_invoke_svc( CPUClass & cpu )
         case SYS_sysinfo:
         {
 #if defined( SPARCOS ) || defined( M68 ) || defined( X32OS )
-             struct sysinfo_syscall32 * psi = (struct sysinfo_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
+            sysinfo_syscall32 info = {};
 #else
-             struct sysinfo_syscall64 * psi = (struct sysinfo_syscall64 *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
+            sysinfo_syscall64 info = {};
 #endif
-
-#if defined(_WIN32) || defined(__APPLE__) || defined( __mc68000__ )
-            int result = 0;
-            // make a reasonable lie
-            bool big = ( 8 == sizeof( psi->uptime ) );
-            psi->uptime = 666;
-            psi->loads[0] = 0;
-            psi->loads[1] = 0;
-            psi->loads[2] = 0;
-            psi->totalram = big ? ( ( 1024 * 1024 ) / 4096 ) : ( 1024 * 1024 );
-            psi->freeram = big ? ( ( 1024 * 1024 ) / 4096 ) : ( 1024 * 1024 );
-            psi->bufferram = 0;
-            psi->totalswap = 0;
-            psi->freeswap = 0;
-            psi->procs = 69;
-            psi->totalhigh = 0;
-            psi->freehigh = 0;
-            psi->mem_unit = big ? 4096 : 1;
+#if defined( _WIN32 ) || defined( __APPLE__ ) || defined( __mc68000__ )
+            info.uptime = 666;
+            info.totalram = info.freeram = 1024 * 1024;
+            info.procs = 69;
+            info.mem_unit = 1;
 #else
             struct sysinfo si;
-            int result = sysinfo( &si );
-            if ( -1 != result )
+            if ( sysinfo( &si ) < 0 )
             {
-                psi->uptime = static_cast<decltype(psi->uptime)>( si.uptime );
-                psi->loads[0] = static_cast<std::remove_reference_t<decltype(psi->loads[0])>>( si.loads[0] );
-                psi->loads[1] = static_cast<std::remove_reference_t<decltype(psi->loads[1])>>( si.loads[1] );
-                psi->loads[2] = static_cast<std::remove_reference_t<decltype(psi->loads[2])>>( si.loads[2] );
-                psi->totalram = static_cast<decltype(psi->totalram)>( si.totalram );
-                psi->freeram = static_cast<decltype(psi->freeram)>( si.freeram );
-                psi->bufferram = static_cast<decltype(psi->bufferram)>( si.bufferram );
-                psi->totalswap = static_cast<decltype(psi->totalswap)>( si.totalswap );
-                psi->freeswap = static_cast<decltype(psi->freeswap)>( si.freeswap );
-                psi->procs = static_cast<decltype(psi->procs)>( si.procs );
-                psi->totalhigh = static_cast<decltype(psi->totalhigh)>( si.totalhigh );
-                psi->freehigh = static_cast<decltype(psi->freehigh)>( si.freehigh );
-                psi->mem_unit = static_cast<decltype(psi->mem_unit)>( si.mem_unit );
+                update_result_errno( cpu, -1 );
+                break;
             }
+            info.uptime = (REG_TYPE) si.uptime;
+            for ( int i = 0; i < 3; ++i ) info.loads[i] = (REG_TYPE) si.loads[i];
+            // Scale memory counts together, so a 32-bit guest sees the same
+            // capacity even when the host reports more than 4 GiB in bytes.
+            unsigned shift = 0;
+            info.mem_unit = si.mem_unit;
+            uint64_t largest = max( (uint64_t) si.totalram, (uint64_t) si.totalswap );
+            while ( sizeof( REG_TYPE ) == 4 && ( largest >> shift ) > UINT32_MAX )
+            {
+                ++shift;
+                info.mem_unit *= 2;
+            }
+            info.totalram = (REG_TYPE) ( si.totalram >> shift );
+            info.freeram = (REG_TYPE) ( si.freeram >> shift );
+            info.sharedram = (REG_TYPE) ( si.sharedram >> shift );
+            info.bufferram = (REG_TYPE) ( si.bufferram >> shift );
+            info.totalswap = (REG_TYPE) ( si.totalswap >> shift );
+            info.freeswap = (REG_TYPE) ( si.freeswap >> shift );
+            info.totalhigh = (REG_TYPE) ( si.totalhigh >> shift );
+            info.freehigh = (REG_TYPE) ( si.freehigh >> shift );
+            info.procs = si.procs;
 #endif
-            if ( 0 == result )
-                psi->swap_endianness();
+            info.swap_endianness();
+            int result = store_guest( cpu, ACCESS_REG( REG_ARG0 ), info );
             update_result_errno( cpu, result );
             break;
         }
@@ -4283,119 +4454,8 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case SYS_getrusage:
         {
-            int who = (int) ACCESS_REG( REG_ARG0 );
-#if defined( M68 )
-            struct linux_rusage_syscall32 *prusage = (struct linux_rusage_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-#elif defined( X32OS )
-            struct linux_rusage_syscall_x32 *prusage = (struct linux_rusage_syscall_x32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-#else //M68 || X32OS
-            struct linux_rusage_syscall *prusage = (struct linux_rusage_syscall *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            tracer.Trace( "  sizeof linux_rusage_syscall: %zd\n", sizeof( struct linux_rusage_syscall ) );
-#if defined( SPARCOS ) || defined( X32OS )
-            memset( prusage, 0, 88 ); // 32-bit sparc binaries use fulls-sized times but are only 88 bytes long; through ru_majflt, not starting with ru_nswap
-#else
-            memset( prusage, 0, sizeof( struct linux_rusage_syscall ) );
-#endif //SPARCOS
-#endif //M68 || X32OS
-
-            if ( 0 == who ) // RUSAGE_SELF
-            {
-#ifdef _WIN32
-                FILETIME ftCreation, ftExit, ftKernel, ftUser;
-                if ( GetProcessTimes( GetCurrentProcess(), &ftCreation, &ftExit, &ftKernel, &ftUser ) )
-                {
-                    uint64_t utotal = ( ( (uint64_t) ftUser.dwHighDateTime << 32 ) + ftUser.dwLowDateTime ) / 10; // 100ns to microseconds
-#if defined( M68 )
-                    prusage->ru_utime.tv_sec = utotal / 1000000;
-                    prusage->ru_utime.tv_usec = (uint32_t) ( utotal % 1000000 );
-                    prusage->ru_utime.tv_sec = swap_endian64( prusage->ru_utime.tv_sec );
-                    prusage->ru_utime.tv_usec = swap_endian32( prusage->ru_utime.tv_usec );
-#elif defined( X32OS )
-                    prusage->ru_utime.tv_sec = (uint32_t) ( utotal / 1000000 );
-                    prusage->ru_utime.tv_usec = (uint32_t) ( utotal % 1000000 );
-                    prusage->ru_utime.tv_sec = swap_endian32( prusage->ru_utime.tv_sec );
-                    prusage->ru_utime.tv_usec = swap_endian32( prusage->ru_utime.tv_usec );
-#else //M68 // SPARCOS seems to use the 64 bit structures
-                    prusage->ru_utime.tv_sec = utotal / 1000000;
-                    prusage->ru_utime.tv_usec = utotal % 1000000;
-                    prusage->ru_utime.tv_sec = swap_endian64( prusage->ru_utime.tv_sec );
-                    prusage->ru_utime.tv_usec = swap_endian64( prusage->ru_utime.tv_usec );
-#endif //M68
-                    uint64_t stotal = ( ( (uint64_t) ftKernel.dwHighDateTime << 32 ) + ftKernel.dwLowDateTime ) / 10;
-#ifdef M68
-                    prusage->ru_stime.tv_sec = stotal / 1000000;
-                    prusage->ru_stime.tv_usec = (uint32_t) ( stotal % 1000000 );
-                    prusage->ru_stime.tv_sec = swap_endian64( prusage->ru_stime.tv_sec );
-                    prusage->ru_stime.tv_usec = swap_endian32( prusage->ru_stime.tv_usec );
-#elif defined( X32OS )
-                    prusage->ru_stime.tv_sec = (uint32_t) ( stotal / 1000000 );
-                    prusage->ru_stime.tv_usec = (uint32_t) ( stotal % 1000000 );
-                    prusage->ru_stime.tv_sec = swap_endian32( prusage->ru_stime.tv_sec );
-                    prusage->ru_stime.tv_usec = swap_endian32( prusage->ru_stime.tv_usec );
-#else //M68 or X32OS
-                    prusage->ru_stime.tv_sec = stotal / 1000000;
-                    prusage->ru_stime.tv_usec = stotal % 1000000;
-                    prusage->ru_stime.tv_sec = swap_endian64( prusage->ru_stime.tv_sec );
-                    prusage->ru_stime.tv_usec = swap_endian64( prusage->ru_stime.tv_usec );
-#endif //M68
-                }
-                else
-                    tracer.Trace( "  unable to GetProcessTimes, error %d\n", GetLastError() );
-#else //_WIN32
-                struct rusage local_rusage;
-                getrusage( who, &local_rusage ); // on 32-bit systems fields are 32 bit
-#if defined( M68 )
-                prusage->ru_utime.tv_sec = local_rusage.ru_utime.tv_sec;
-                prusage->ru_utime.tv_usec = (uint32_t) local_rusage.ru_utime.tv_usec;
-                prusage->ru_stime.tv_sec = local_rusage.ru_stime.tv_sec;
-                prusage->ru_stime.tv_usec = (uint32_t) local_rusage.ru_stime.tv_usec;
-                prusage->ru_utime.tv_sec = swap_endian64( prusage->ru_utime.tv_sec );
-                prusage->ru_utime.tv_usec = swap_endian32( prusage->ru_utime.tv_usec );
-                prusage->ru_stime.tv_sec = swap_endian64( prusage->ru_stime.tv_sec );
-                prusage->ru_stime.tv_usec = swap_endian32( prusage->ru_stime.tv_usec );
-#elif defined( X32OS )
-                prusage->ru_utime.tv_sec = (uint32_t) local_rusage.ru_utime.tv_sec;
-                prusage->ru_utime.tv_usec = (uint32_t) local_rusage.ru_utime.tv_usec;
-                prusage->ru_stime.tv_sec = (uint32_t) local_rusage.ru_stime.tv_sec;
-                prusage->ru_stime.tv_usec = (uint32_t) local_rusage.ru_stime.tv_usec;
-                prusage->ru_utime.tv_sec = swap_endian32( prusage->ru_utime.tv_sec );
-                prusage->ru_utime.tv_usec = swap_endian32( prusage->ru_utime.tv_usec );
-                prusage->ru_stime.tv_sec = swap_endian32( prusage->ru_stime.tv_sec );
-                prusage->ru_stime.tv_usec = swap_endian32( prusage->ru_stime.tv_usec );
-#else //M68 or X32OS
-                prusage->ru_utime.tv_sec = local_rusage.ru_utime.tv_sec;
-                prusage->ru_utime.tv_usec = local_rusage.ru_utime.tv_usec;
-                prusage->ru_stime.tv_sec = local_rusage.ru_stime.tv_sec;
-                prusage->ru_stime.tv_usec = local_rusage.ru_stime.tv_usec;
-                prusage->ru_utime.tv_sec = swap_endian64( prusage->ru_utime.tv_sec );
-                prusage->ru_utime.tv_usec = swap_endian64( prusage->ru_utime.tv_usec );
-                prusage->ru_stime.tv_sec = swap_endian64( prusage->ru_stime.tv_sec );
-                prusage->ru_stime.tv_usec = swap_endian64( prusage->ru_stime.tv_usec );
-#if ! ( defined( __mc68000__ ) || defined( X32OS ) )
-                prusage->ru_maxrss = local_rusage.ru_maxrss;
-                prusage->ru_ixrss = local_rusage.ru_ixrss;
-                prusage->ru_idrss = local_rusage.ru_idrss;
-                prusage->ru_isrss = local_rusage.ru_isrss;
-                prusage->ru_minflt = local_rusage.ru_minflt;
-                prusage->ru_majflt = local_rusage.ru_majflt;
-#ifndef SPARCOS // SPARC on Linux seems to use a structure that ends at ru_majflt
-                prusage->ru_nswap = local_rusage.ru_nswap;
-                prusage->ru_inblock = local_rusage.ru_inblock;
-                prusage->ru_oublock = local_rusage.ru_oublock;
-                prusage->ru_msgsnd = local_rusage.ru_msgsnd;
-                prusage->ru_msgrcv = local_rusage.ru_msgrcv;
-                prusage->ru_nsignals = local_rusage.ru_nsignals;
-                prusage->ru_nvcsw = local_rusage.ru_nvcsw;
-                prusage->ru_nivcsw = local_rusage.ru_nivcsw;
-#endif //SPARCOS
-#endif //__mc68000__
-#endif //M68
-#endif //_WIN32
-            }
-            else
-                tracer.Trace( "  unsupported request for who %u\n", who );
-
-            update_result_errno( cpu, 0 );
+            int result = guest_getrusage( cpu, (int) ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ) );
+            update_result_errno( cpu, result );
             break;
         }
         case SYS_futex:
@@ -4426,101 +4486,34 @@ void emulator_invoke_svc( CPUClass & cpu )
                 ACCESS_REG( REG_RESULT ) = (REG_TYPE) -1; // fail this until/unless there is a real-world use
             break;
         }
-#if !defined( M68 ) && !defined( __mc68000__ )// lots of 64/32 interop issues with this
         case SYS_writev:
         {
-            int descriptor = (int) ACCESS_REG( REG_ARG0 );
-#if defined( M68 ) || defined ( X32OS ) || defined ( SPARCOS )
-            const struct iovec_syscall32 * pvec = (const struct iovec_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-#else
-            const struct iovec_syscall64 * pvec = (const struct iovec_syscall64 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-#endif
-            int count = (int) ACCESS_REG( REG_ARG2 );
-
-            tracer.TraceBinaryData( (uint8_t *) cpu.getmem( pvec->iov_base ), (int) pvec->iov_len, 4 );
-
-            REG_TYPE result = 0;
-
-#ifdef _WIN32
-            for ( int i = 0; i < count; i++ )
-            {
-                if ( descriptor <= 2 )
-                    result = (REG_TYPE) WinWrite( descriptor, cpu.getmem( (REG_TYPE) pvec[i].iov_base ), (unsigned) pvec[i].iov_len );
-                else
-                    result = (REG_TYPE) write( descriptor, cpu.getmem( (REG_TYPE) pvec[i].iov_base ), (unsigned) pvec[i].iov_len );
-            }
-#else //_WIN32
-            struct iovec vec_local;
-            vec_local.iov_base = cpu.getmem( (REG_TYPE) pvec->iov_base );
-            vec_local.iov_len = pvec->iov_len;
-            tracer.Trace( "  write length: %u to descriptor %d at addr %p\n", (int) pvec->iov_len, descriptor, vec_local.iov_base );
-            result = writev( descriptor, &vec_local, count );
-#endif //_WIN32
+            SIGNED_REG_TYPE result = guest_writev( cpu, (int) ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ), (int) ACCESS_REG( REG_ARG2 ) );
             update_result_errno( cpu, result );
             break;
         }
-#endif //M68
         case SYS_clock_gettime:
+        case SYS_clock_gettime64:
         {
-            clockid_t cid = (clockid_t) ACCESS_REG( REG_ARG0 );
-            #ifdef __APPLE__ // Linux vs MacOS
-                if ( 1 == cid )
-                    cid = CLOCK_MONOTONIC;
-                else if ( 5 == cid )
-                    cid = CLOCK_REALTIME;
-            #endif
-
-#ifdef _WIN32
-            struct timespec_syscall local_ts = { 0 };
-            int result = msc_clock_gettime( cid, & local_ts );
-#else
-            struct timespec local_ts = { 0 }; // this varies in size from platform to platform
-            int result = clock_gettime( cid, & local_ts );
-#endif
-
+            timespec_syscall ts;
+            int result = read_guest_clock( (int) ACCESS_REG( REG_ARG0 ), ts );
+            if ( !result )
+            {
+                REG_TYPE address = ACCESS_REG( REG_ARG1 );
 #if defined( X32OS ) || defined( SPARCOS )
-            struct timespec_syscall_x32 * ptimespec = (struct timespec_syscall_x32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            ptimespec->tv_sec = (uint32_t) local_ts.tv_sec;
-            ptimespec->tv_nsec = (uint32_t) local_ts.tv_nsec;
-#else
-            struct timespec_syscall * ptimespec = (struct timespec_syscall *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            ptimespec->tv_sec = local_ts.tv_sec;
-            ptimespec->tv_nsec = local_ts.tv_nsec;
+                if ( SYS_clock_gettime == syscall_id )
+                {
+                    timespec_syscall_x32 legacy = { (uint32_t) ts.tv_sec, (uint32_t) ts.tv_nsec };
+                    legacy.swap_endianness();
+                    result = store_guest( cpu, address, legacy );
+                }
+                else
 #endif
-
-            ptimespec->swap_endianness();
-
-            tracer.Trace( "  tv_sec %llu, tv_nsec %llu\n", ptimespec->tv_sec, (uint64_t) ptimespec->tv_nsec );
-            update_result_errno( cpu, result );
-            break;
-        }
-        case SYS_clock_gettime64: // called by more recent builds of 32-bit linux. 64-bit linux calls sys_clock_gettime and assumes 64-bit values
-        {
-            clockid_t cid = (clockid_t) ACCESS_REG( REG_ARG0 );
-            #ifdef __APPLE__ // Linux vs MacOS
-                if ( 1 == cid )
-                    cid = CLOCK_MONOTONIC;
-                else if ( 5 == cid )
-                    cid = CLOCK_REALTIME;
-            #endif
-
-#ifdef _WIN32
-            struct timespec_syscall local_ts = { 0 };
-            int result = msc_clock_gettime( cid, & local_ts );
-#else
-            struct timespec local_ts = { 0 }; // this varies in size from platform to platform
-            int result = clock_gettime( cid, & local_ts );
-#endif
-
-            struct timespec_syscall * ptimespec = (struct timespec_syscall *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            ptimespec->tv_sec = local_ts.tv_sec;
-            ptimespec->tv_nsec = local_ts.tv_nsec;
-
-            tracer.Trace( "  before swap: tv_sec %llu, tv_nsec %llu\n", (uint64_t) ptimespec->tv_sec, (uint64_t) ptimespec->tv_nsec );
-            tracer.Trace( "  before swap: tv_sec %#llx, tv_nsec %#llx\n", (uint64_t) ptimespec->tv_sec, (uint64_t) ptimespec->tv_nsec );
-            ptimespec->swap_endianness();
-            tracer.Trace( "  tv_sec %llu, tv_nsec %llu\n", (uint64_t) ptimespec->tv_sec, (uint64_t) ptimespec->tv_nsec );
-            tracer.Trace( "  tv_sec %#llx, tv_nsec %#llx\n", (uint64_t) ptimespec->tv_sec, (uint64_t) ptimespec->tv_nsec );
+                {
+                    ts.swap_endianness();
+                    result = store_guest( cpu, address, ts );
+                }
+            }
             update_result_errno( cpu, result );
             break;
         }
@@ -5141,301 +5134,96 @@ void emulator_invoke_svc( CPUClass & cpu )
 #endif //X32OS
         case SYS_statx:
         {
-            //                    0                                        1          2                  3                                4
-            // int statx( int dirfd, const char *_Nullable restrict pathname, int flags, unsigned int mask, struct statx *restrict statxbuf );
-            tracer.Trace( "  syscall cmd SYS_statx\n" );
             int dirfd = (int) ACCESS_REG( REG_ARG0 );
-            tracer.Trace( "  dirfd: %d\n", dirfd );
-            const char * pathname = (const char *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+            REG_TYPE path_address = ACCESS_REG( REG_ARG1 );
             int flags = (int) ACCESS_REG( REG_ARG2 );
-            tracer.Trace( "  statx on path '%s'\n", pathname );
-            int mask = (int) ACCESS_REG( REG_ARG3 );
-
-            if ( STATX_BASIC_STATS != mask ) // very simplistic implementation
+            uint32_t mask = (uint32_t) ACCESS_REG( REG_ARG3 );
+            REG_TYPE output = ACCESS_REG( REG_ARG4 );
+            const int empty_path = 0x1000; // Linux AT_EMPTY_PATH
+            const int sync_type = 0x6000;  // Linux AT_STATX_SYNC_TYPE
+            if ( ( mask & 0x80000000U ) || ( flags & sync_type ) == sync_type ||
+                 ( flags & ~( EMULATOR_AT_SYMLINK_NOFOLLOW | 0x800 /* AT_NO_AUTOMOUNT */ | empty_path | sync_type ) ) )
             {
                 errno = EINVAL;
                 update_result_errno( cpu, -1 );
                 break;
             }
-
-            struct statx_linux_syscall * pout = (struct statx_linux_syscall *) cpu.getmem( ACCESS_REG( REG_ARG4 ) );
-            memset( pout, 0, sizeof( struct statx_linux_syscall ) );
-            pout->stx_mask = mask;
-            int result = 0;
-
+            const char * path = "";
+            if ( path_address || !( flags & empty_path ) )
+            {
+                if ( !guest_range( path_address, 1 ) ) { update_result_errno( cpu, -1 ); break; }
+                path = (const char *) cpu.getmem( path_address );
+                size_t available = memory.size() - (size_t) ( path_address - g_base_address );
+                if ( !memchr( path, 0, min( available, (size_t) EMULATOR_MAX_PATH ) ) )
+                {
+                    errno = available < EMULATOR_MAX_PATH ? EFAULT : ENAMETOOLONG;
+                    update_result_errno( cpu, -1 );
+                    break;
+                }
+            }
+            if ( !*path && !( flags & empty_path ) )
+            {
+                errno = ENOENT;
+                update_result_errno( cpu, -1 );
+                break;
+            }
+            tracer.Trace( "  statx dirfd %d path '%s' flags %#x mask %#x\n", dirfd, path, flags, mask );
 #ifdef _WIN32
-            struct stat_linux_syscall local_stat = {0};
-            char ac[ EMULATOR_MAX_PATH ];
-            strcpy( ac, pathname );
-            slash_to_backslash( ac );
-            result = fill_pstat_windows( ( dirfd > 0 ) ? dirfd : -1, & local_stat, ac );
-            if ( 0 == result )
-            {
-                tracer.Trace( "  result in local stat_linux_syscall, offset of mode %u, mode: %#x\n", offsetof( struct stat_linux_syscall, st_mode ), local_stat.st_mode );
-                tracer.TraceBinaryData( (uint8_t *) &local_stat, sizeof( stat_linux_syscall ), 5 );
-#if defined( SPARCOS )
-                struct statx_sparc_linux_syscall32 * pout32 = (struct statx_sparc_linux_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG4 ) );
-                pout32->stx_blksize = (uint32_t) local_stat.st_blksize;
-                pout32->stx_ino = local_stat.st_ino;
-                pout32->stx_nlink = local_stat.st_nlink;
-                pout32->stx_uid = local_stat.st_uid;
-                pout32->stx_gid = local_stat.st_gid;
-                pout32->stx_mode = (uint16_t) local_stat.st_mode;
-                pout32->stx_size = (uint32_t) local_stat.st_size;
-                pout32->stx_blocks = (uint32_t) local_stat.st_blocks;
-                pout32->stx_atime.tv_sec = local_stat.st_atim.tv_sec;
-                pout32->stx_atime.tv_nsec = (uint32_t) local_stat.st_atim.tv_nsec;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtim.tv_sec;
-                pout32->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtim.tv_nsec;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctim.tv_sec;
-                pout32->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctim.tv_nsec;
-                pout32->swap_endianness();
-
-                tracer.Trace( "offsetof mode: %u\n", (int) offsetof( struct statx_sparc_linux_syscall32, stx_mode ) );
-                tracer.Trace( "statx data:\n" );
-                tracer.Trace( "  gid: %#x\n", pout32->stx_gid );
-                tracer.Trace( "  mode: %#x\n", pout32->stx_mode );
-                tracer.Trace( "  ino: %#x\n", pout32->stx_ino );
-                tracer.Trace( "  size: %#x\n", pout32->stx_size );
-                tracer.Trace( "  blocks: %#x\n", pout32->stx_blocks );
-                tracer.TraceBinaryData( (uint8_t *) pout32, sizeof( *pout32 ), 5 );
-#elif defined( X32OS )
-                struct statx_linux_syscall_x32 * pout32 = (struct statx_linux_syscall_x32 *) cpu.getmem( ACCESS_REG( REG_ARG4 ) );
-                size_t cbStat = sizeof( struct statx_linux_syscall_x32 );
-                local_stat.swap_endianness();
-
-                pout32->stx_blksize = (uint32_t) local_stat.st_blksize;
-                pout32->stx_ino = local_stat.st_ino;
-                pout32->stx_nlink = (uint32_t) local_stat.st_nlink;
-                pout32->stx_uid = local_stat.st_uid;
-                pout32->stx_gid = local_stat.st_gid;
-                pout32->stx_mode = swap_endian16( (uint16_t) swap_endian32( local_stat.st_mode ) );
-                pout32->stx_size = local_stat.st_size;
-                pout32->stx_blocks = local_stat.st_blocks;
-                pout32->stx_atime.tv_sec = local_stat.st_atim.tv_sec;
-                pout32->stx_atime.tv_nsec = (uint32_t) local_stat.st_atim.tv_nsec;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctim.tv_sec;
-                pout32->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctim.tv_nsec;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtim.tv_sec;
-                pout32->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtim.tv_nsec;
-
-                tracer.Trace( "offsetof mode: %u\n", (int) offsetof( struct statx_linux_syscall_x32, stx_mode ) );
-                tracer.Trace( "statx data:\n" );
-                tracer.Trace( "  gid: %#x\n", pout32->stx_gid );
-                tracer.Trace( "  mode: %#x\n", pout32->stx_mode );
-                tracer.Trace( "  ino: %#llx\n", pout32->stx_ino );
-                tracer.Trace( "  size: %#llx\n", pout32->stx_size );
-                tracer.Trace( "  blocks: %#llx\n", pout32->stx_blocks );
-                tracer.Trace( "  attrib_mask: %#llx\n", pout32->stx_attributes_mask );
-                tracer.Trace( "  atime sec %#llx\n", pout32->stx_atime.tv_sec );
-                tracer.Trace( "  atime nsec %#lx\n", pout32->stx_atime.tv_nsec );
-                tracer.Trace( "  btime sec %#llx\n", pout32->stx_btime.tv_sec );
-                tracer.Trace( "  btime nsec %#lx\n", pout32->stx_btime.tv_nsec );
-                tracer.Trace( "  ctime sec %#llx\n", pout32->stx_ctime.tv_sec );
-                tracer.Trace( "  ctime nsec %#lx\n", pout32->stx_ctime.tv_nsec );
-                tracer.Trace( "  mtime sec %#llx\n", pout32->stx_mtime.tv_sec );
-                tracer.Trace( "  mtime nsec %#lx\n", pout32->stx_mtime.tv_nsec );
-                //tracer.TraceBinaryData( (uint8_t *) pout32, cbStat, 5 );
+            struct stat_linux_syscall st = {};
+            int result = fill_pstat_windows( *path ? -1 : dirfd, &st, path );
 #else
-                size_t cbStat = sizeof( struct stat_linux_syscall );
-                assert( 128 == cbStat );  // 128 is the size of the stat struct this syscall on RISC-V Linux
-                local_stat.swap_endianness();
-
-                pout->stx_blksize = (uint32_t) local_stat.st_blksize;
-                pout->stx_ino = local_stat.st_ino;
-                pout->stx_nlink = (uint32_t) local_stat.st_nlink;
-                pout->stx_uid = local_stat.st_uid;
-                pout->stx_gid = local_stat.st_gid;
-                pout->stx_mode = swap_endian16( (uint16_t) swap_endian32( local_stat.st_mode ) );
-                pout->stx_size = local_stat.st_size;
-                pout->stx_blocks = local_stat.st_blocks;
-                pout->stx_atime.tv_sec = local_stat.st_atim.tv_sec;
-                pout->stx_atime.tv_nsec = (uint32_t) local_stat.st_atim.tv_nsec;
-                pout->stx_mtime.tv_sec = local_stat.st_mtim.tv_sec;
-                pout->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtim.tv_nsec;
-                pout->stx_ctime.tv_sec = local_stat.st_ctim.tv_sec;
-                pout->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctim.tv_nsec;
-
-                tracer.Trace( "offsetof mode: %u\n", (int) offsetof( struct stat_linux_syscall, st_mode ) );
-                tracer.Trace( "statx data:\n" );
-                tracer.Trace( "  gid: %#x\n", pout->stx_gid );
-                tracer.Trace( "  mode: %#x\n", pout->stx_mode );
-                tracer.Trace( "  ino: %#llx\n", pout->stx_ino );
-                tracer.Trace( "  size: %#llx\n", pout->stx_size );
-                tracer.Trace( "  blocks: %#llx\n", pout->stx_blocks );
-                tracer.Trace( "  attrib_mask: %#llx\n", pout->stx_attributes_mask );
-                tracer.TraceBinaryData( (uint8_t *) pout, (uint32_t) cbStat, 5 );
+            struct stat st = {};
+#ifdef __APPLE__
+            if ( dirfd == -100 ) dirfd = AT_FDCWD;
+            int at_flags = ( flags & EMULATOR_AT_SYMLINK_NOFOLLOW ) ? AT_SYMLINK_NOFOLLOW : 0;
+#else
+            // The 68000 Newlib fstatat shim also forwards Linux flags verbatim.
+            int at_flags = flags & EMULATOR_AT_SYMLINK_NOFOLLOW;
 #endif
-            }
-            else
-            {
-                errno = 2;
-                tracer.Trace( "  fill_pstat_windows failed\n" );
-            }
-#else // _WIN32
-            tracer.Trace( "  sizeof struct stat: %d\n", (int) sizeof( struct stat ) );
-            struct stat local_stat = {0};
-
-#if defined( __APPLE__ )
-            if ( -100 == dirfd )
-                dirfd = -2;
-
-            if ( EMULATOR_AT_SYMLINK_NOFOLLOW & flags )
-                flags = AT_SYMLINK_NOFOLLOW; // 0x20 instead of 0x100 on macOS
-            else if ( EMULATOR_AT_SYMLINK_FOLLOW & flags )
-                flags = AT_SYMLINK_FOLLOW; // 0x40 instead of 0x400 on macOS
-            else
-                flags = 0; // no other flags are supported on macOS
-            tracer.Trace( "  translated flags for MacOS: %x\n", flags );
-
-            tracer.Trace( "  statx calling fstatat with dirfd %d, flags %#x\n", dirfd, flags );
-            if ( 0 == pathname[ 0 ] )
-                result = fstat( dirfd, & local_stat );
-            else
-                result = fstatat( dirfd, pathname, & local_stat, flags );
-#else
-            tracer.Trace( "  statx calling fstatat with dirfd %d, flags %#x\n", dirfd, flags );
-            result = fstatat( dirfd, pathname, & local_stat, flags );
-#endif // __APPLE__
-            if ( 0 == result )
-            {
-                tracer.Trace( "  result in local_stat, offset of mode %u, mode: %#x\n", offsetof( struct stat, st_mode ), local_stat.st_mode );
-                tracer.TraceBinaryData( (uint8_t *) &local_stat, sizeof( local_stat ), 5 );
-
-#if defined( SPARCOS )
-                tracer.Trace( "  offsetof mode: %u\n", (int) offsetof( struct statx_sparc_linux_syscall32, stx_mode ) );
-                struct statx_sparc_linux_syscall32 * pout32 = (struct statx_sparc_linux_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG4 ) );
-                pout32->stx_blksize = (uint32_t) local_stat.st_blksize;
-                pout32->stx_ino = local_stat.st_ino;
-                pout32->stx_nlink = local_stat.st_nlink;
-                pout32->stx_uid = local_stat.st_uid;
-                pout32->stx_gid = local_stat.st_gid;
-                pout32->stx_mode = local_stat.st_mode;
-                pout32->stx_size = local_stat.st_size;
-                pout32->stx_blocks = local_stat.st_blocks;
-#if defined( __APPLE__ )
-                pout32->stx_atime.tv_sec = local_stat.st_atimespec.tv_sec;
-                pout32->stx_atime.tv_nsec = (uint32_t) local_stat.st_atimespec.tv_nsec;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtimespec.tv_sec;
-                pout32->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtimespec.tv_nsec;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctimespec.tv_sec;
-                pout32->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctimespec.tv_nsec;
-#elif defined( __mc68000__ )
-                pout32->stx_atime.tv_sec = local_stat.st_atime;
-                pout32->stx_atime.tv_nsec = 0;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtime;
-                pout32->stx_mtime.tv_nsec = 0;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctime;
-                pout32->stx_ctime.tv_nsec = 0;
-#else
-                pout32->stx_atime.tv_sec = local_stat.st_atim.tv_sec;
-                pout32->stx_atime.tv_nsec = (uint32_t) local_stat.st_atim.tv_nsec;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtim.tv_sec;
-                pout32->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtim.tv_nsec;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctim.tv_sec;
-                pout32->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctim.tv_nsec;
+            int result = *path ? fstatat( dirfd, path, &st, at_flags ) : fstat( dirfd, &st );
 #endif
-                pout32->swap_endianness();
-
-#elif defined( X32OS )
-                tracer.Trace( "  offsetof mode: %u\n", (int) offsetof( struct statx_linux_syscall_x32, stx_mode ) );
-                struct statx_linux_syscall_x32 * pout32 = (struct statx_linux_syscall_x32 *) cpu.getmem( ACCESS_REG( REG_ARG4 ) );
-                size_t cbStat = sizeof( struct statx_linux_syscall_x32 );
-
-                pout32->stx_blksize = (uint32_t) local_stat.st_blksize;
-                pout32->stx_ino = local_stat.st_ino;
-                pout32->stx_nlink = (uint32_t) local_stat.st_nlink;
-                pout32->stx_uid = local_stat.st_uid;
-                pout32->stx_gid = local_stat.st_gid;
-                tracer.Trace( "sizeof local_stat.st_mode: %u\n", (int) sizeof( local_stat.st_mode ) );
-                tracer.Trace( "sizeof pout32->st_mode: %u\n", (int) sizeof( pout32->stx_mode ) );
-                pout32->stx_mode = (uint16_t) local_stat.st_mode;
-                tracer.Trace( "mode from %#x, mode to %#x\n", local_stat.st_mode, pout32->stx_mode );
-                pout32->stx_size = local_stat.st_size;
-                pout32->stx_blocks = local_stat.st_blocks;
-
-#if defined( __APPLE__ )
-                pout32->stx_atime.tv_sec = local_stat.st_atimespec.tv_sec;
-                pout32->stx_atime.tv_nsec = (uint32_t) local_stat.st_atimespec.tv_nsec;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtimespec.tv_sec;
-                pout32->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtimespec.tv_nsec;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctimespec.tv_sec;
-                pout32->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctimespec.tv_nsec;
-#elif defined( __mc68000__ )
-                pout32->stx_atime.tv_sec = local_stat.st_atime;
-                pout32->stx_atime.tv_nsec = 0;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtime;
-                pout32->stx_mtime.tv_nsec = 0;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctime;
-                pout32->stx_ctime.tv_nsec = 0;
-#else
-                pout32->stx_atime.tv_sec = local_stat.st_atim.tv_sec;
-                pout32->stx_atime.tv_nsec = (uint32_t) local_stat.st_atim.tv_nsec;
-                pout32->stx_mtime.tv_sec = local_stat.st_mtim.tv_sec;
-                pout32->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtim.tv_nsec;
-                pout32->stx_ctime.tv_sec = local_stat.st_ctim.tv_sec;
-                pout32->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctim.tv_nsec;
-#endif // __APPLE__ || __mc68000__ || (other)
-
-                pout32->swap_endianness();
-                tracer.Trace( "statx data:\n" );
-                tracer.Trace( "  gid: %#x\n", pout32->stx_gid );
-                tracer.Trace( "  mode: %#x\n", pout32->stx_mode );
-                tracer.Trace( "  ino: %#llx\n", pout32->stx_ino );
-                tracer.Trace( "  size: %#llx\n", pout32->stx_size );
-                tracer.Trace( "  blocks: %#llx\n", pout32->stx_blocks );
-                tracer.Trace( "  attrib_mask: %#llx\n", pout32->stx_attributes_mask );
-                tracer.Trace( "  atime sec %#llx\n", pout32->stx_atime.tv_sec );
-                tracer.Trace( "  atime nsec %#lx\n", pout32->stx_atime.tv_nsec );
-                tracer.Trace( "  btime sec %#llx\n", pout32->stx_btime.tv_sec );
-                tracer.Trace( "  btime nsec %#lx\n", pout32->stx_btime.tv_nsec );
-                tracer.Trace( "  ctime sec %#llx\n", pout32->stx_ctime.tv_sec );
-                tracer.Trace( "  ctime nsec %#lx\n", pout32->stx_ctime.tv_nsec );
-                tracer.Trace( "  mtime sec %#llx\n", pout32->stx_mtime.tv_sec );
-                tracer.Trace( "  mtime nsec %#lx\n", pout32->stx_mtime.tv_nsec );
-                //tracer.TraceBinaryData( (uint8_t *) pout32, cbStat, 5 );
-
-#else // SPARCOS
-                // the syscall version of stat has similar fields but a different layout, so copy fields one by one
-
-                tracer.Trace( "offsetof mode: %u\n", (int) offsetof( struct stat_linux_syscall, st_mode ) );
-                pout->stx_blksize = (uint32_t) local_stat.st_blksize;
-                pout->stx_ino = local_stat.st_ino;
-                pout->stx_nlink = local_stat.st_nlink;
-                pout->stx_uid = local_stat.st_uid;
-                pout->stx_gid = local_stat.st_gid;
-                pout->stx_mode = (uint16_t) local_stat.st_mode;
-                pout->stx_size = local_stat.st_size;
-                pout->stx_blocks = local_stat.st_blocks;
-#if defined( __APPLE__ )
-                pout->stx_atime.tv_sec = local_stat.st_atimespec.tv_sec;
-                pout->stx_atime.tv_nsec = (uint32_t) local_stat.st_atimespec.tv_nsec;
-                pout->stx_mtime.tv_sec = local_stat.st_mtimespec.tv_sec;
-                pout->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtimespec.tv_nsec;
-                pout->stx_ctime.tv_sec = local_stat.st_ctimespec.tv_sec;
-                pout->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctimespec.tv_nsec;
-#elif defined( __mc68000__ )
-                pout->stx_atime.tv_sec = local_stat.st_atime;
-                pout->stx_mtime.tv_sec = local_stat.st_mtime;
-                pout->stx_ctime.tv_sec = local_stat.st_ctime;
-#else
-                pout->stx_atime.tv_sec = local_stat.st_atim.tv_sec;
-                pout->stx_atime.tv_nsec = (uint32_t) local_stat.st_atim.tv_nsec;
-                pout->stx_mtime.tv_sec = local_stat.st_mtim.tv_sec;
-                pout->stx_mtime.tv_nsec = (uint32_t) local_stat.st_mtim.tv_nsec;
-                pout->stx_ctime.tv_sec = local_stat.st_ctim.tv_sec;
-                pout->stx_ctime.tv_nsec = (uint32_t) local_stat.st_ctim.tv_nsec;
-#endif // __APPLE__ || __mc68000__
-
-                pout->swap_endianness();
-#endif // SPARCOS
-                tracer.Trace( "  file size %d, isdir %s\n", (int) local_stat.st_size, S_ISDIR( local_stat.st_mode ) ? "yes" : "no" );
+            if ( result != 0 )
+            {
+                update_result_errno( cpu, -1 );
+                break;
             }
-            else
-                tracer.Trace( "  fstatat failed, error %d\n", errno );
-#endif // !_WIN32
-
-            update_result_errno( cpu, result );
+#ifdef M68
+            // Existing Newlib binaries pass their own smaller packed buffer.
+            statx_linux_syscall out = {};
+#else
+            linux_statx out = {};
+#endif
+            // Return the fields we can supply, even for a subset request.
+            out.stx_mask = STATX_BASIC_STATS;
+            out.stx_blksize = (uint32_t) st.st_blksize;
+            out.stx_nlink = (uint32_t) st.st_nlink;
+            out.stx_uid = st.st_uid;
+            out.stx_gid = st.st_gid;
+            out.stx_mode = (uint16_t) st.st_mode;
+            out.stx_ino = st.st_ino;
+            out.stx_size = st.st_size;
+            out.stx_blocks = st.st_blocks;
+#if defined( __APPLE__ )
+            out.stx_atime.tv_sec = st.st_atimespec.tv_sec;
+            out.stx_atime.tv_nsec = (uint32_t) st.st_atimespec.tv_nsec;
+            out.stx_mtime.tv_sec = st.st_mtimespec.tv_sec;
+            out.stx_mtime.tv_nsec = (uint32_t) st.st_mtimespec.tv_nsec;
+            out.stx_ctime.tv_sec = st.st_ctimespec.tv_sec;
+            out.stx_ctime.tv_nsec = (uint32_t) st.st_ctimespec.tv_nsec;
+#elif defined( __mc68000__ )
+            out.stx_atime.tv_sec = st.st_atime;
+            out.stx_mtime.tv_sec = st.st_mtime;
+            out.stx_ctime.tv_sec = st.st_ctime;
+#else
+            out.stx_atime.tv_sec = st.st_atim.tv_sec;
+            out.stx_atime.tv_nsec = (uint32_t) st.st_atim.tv_nsec;
+            out.stx_mtime.tv_sec = st.st_mtim.tv_sec;
+            out.stx_mtime.tv_nsec = (uint32_t) st.st_mtim.tv_nsec;
+            out.stx_ctime.tv_sec = st.st_ctim.tv_sec;
+            out.stx_ctime.tv_nsec = (uint32_t) st.st_ctim.tv_nsec;
+#endif
+            out.swap_endianness();
+            update_result_errno( cpu, store_guest( cpu, output, out ) );
             break;
         }
         case SYS_rseq :

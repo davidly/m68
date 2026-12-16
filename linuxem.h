@@ -124,6 +124,7 @@
 #define SYS_statx 291
 #define SYS_rseq 293
 #define SYS_clock_gettime64 403
+#define SYS_clock_nanosleep_time64 407
 #define SYS_clone3 435 // takes a struct clone_args* + size instead of clone's raw register args; same number across x64/arm64/riscv64
 
 // open apparently undefined for riscv? the old RISC-V64 g++ compiler/runtime uses these syscalls
@@ -429,6 +430,7 @@ struct statx_timestamp_linux_syscall
     }
 };
 
+// Historical packed ABI shared with the 68000 Newlib BSP.
 struct statx_linux_syscall
 {
     uint32_t stx_mask;        /* Mask of bits indicating filled fields */
@@ -493,7 +495,9 @@ struct statx_linux_syscall
 
 #pragma pack(pop)
 
-struct statx_linux_syscall_x32 // for 32-bit intel. note the timestamps should not be packed
+// Linux statx uses fixed offsets on every ISA. Explicit padding also works
+// when a nested emulator is built with 2- or 4-byte alignment for uint64_t.
+struct linux_statx
 {
     uint32_t stx_mask;        /* Mask of bits indicating filled fields */
     uint32_t stx_blksize;     /* Block size for filesystem I/O */
@@ -542,6 +546,8 @@ struct statx_linux_syscall_x32 // for 32-bit intel. note the timestamps should n
     /* File offset alignment for direct I/O reads */
     uint32_t stx_dio_read_offset_align;
 
+    uint64_t reserved[9];
+
     void swap_endianness()
     {
         stx_mask = swap_endian32( stx_mask );
@@ -560,45 +566,7 @@ struct statx_linux_syscall_x32 // for 32-bit intel. note the timestamps should n
     }
 };
 
-struct statx_sparc_linux_syscall32
-{
-    uint8_t fillerA[ 4 ];
-    uint32_t stx_blksize;                    // 0x04
-    uint8_t fillerA2[ 8 ];                   // 0x08
-    uint32_t stx_nlink;                      // 0x10
-    uint32_t stx_uid;                        // 0x14
-    uint32_t stx_gid;                        // 0x18
-    uint16_t stx_mode;                       // 0x1c
-    uint8_t fillerB[ 2 ];                    // 0x1e
-    uint64_t stx_ino;                        // 0x20
-    uint8_t fillerB2[ 4 ];                   // 0x28
-    uint32_t stx_size;                       // 0x2c
-    uint8_t fillerC[ 4 ];                    // 0x30
-    uint32_t stx_blocks;                     // 0x34
-    uint8_t fillerC2[ 8 ];                   // 0x38
-    struct statx_timestamp_linux_syscall stx_atime;  /* Last access */            // 0x40
-    uint8_t fillerD[ 4 ];
-    struct statx_timestamp_linux_syscall stx_btime;  /* Creation */               // 0x50
-    uint8_t fillerE[ 4 ];
-    struct statx_timestamp_linux_syscall stx_ctime;  /* Last status change */     // 0x60
-    uint8_t fillerG[ 4 ];
-    struct statx_timestamp_linux_syscall stx_mtime;  /* Last modification */      // 0x70
-
-    void swap_endianness()
-    {
-        stx_blksize = swap_endian32( stx_blksize );
-        stx_nlink = swap_endian32( stx_nlink );
-        stx_uid = swap_endian32( stx_uid );
-        stx_gid = swap_endian32( stx_gid );
-        stx_mode = swap_endian16( stx_mode );
-        stx_ino = swap_endian64( stx_ino );
-        stx_size = swap_endian32( stx_size );
-        stx_blocks = swap_endian32( stx_blocks );
-        stx_atime.swap_endianness();
-        stx_mtime.swap_endianness();
-        stx_ctime.swap_endianness();
-    }
-};
+static_assert( sizeof( linux_statx ) == 256, "Linux statx ABI" );
 
 #pragma pack( push, 4 )
 struct linux_syscall_x32_stat64 {
@@ -717,65 +685,22 @@ struct linux_dirent_syscall
 };
 #pragma pack(pop)
 
-struct linux_rusage_syscall
+// Linux getrusage uses the original kernel word size, even with a time64 libc.
+// The 68000 Newlib BSP instead requests just two packed 64/32 timevals.
+struct m68_rusage
 {
-    struct linux_timeval ru_utime; /* user CPU time used */
-    struct linux_timeval ru_stime; /* system CPU time used */
-    long   ru_maxrss;        /* maximum resident set size */
-    long   ru_ixrss;         /* integral shared memory size */
-    long   ru_idrss;         /* integral unshared data size */
-    long   ru_isrss;         /* integral unshared stack size */
-    long   ru_minflt;        /* page reclaims (soft page faults) */
-    long   ru_majflt;        /* page faults (hard page faults) */
-    long   ru_nswap;         /* swaps */
-    long   ru_inblock;       /* block input operations */
-    long   ru_oublock;       /* block output operations */
-    long   ru_msgsnd;        /* IPC messages sent */
-    long   ru_msgrcv;        /* IPC messages received */
-    long   ru_nsignals;      /* signals received */
-    long   ru_nvcsw;         /* voluntary context switches */
-    long   ru_nivcsw;        /* involuntary context switches */
+    linux_timeval32 ru_utime, ru_stime;
 };
 
-struct linux_rusage_syscall32
+template <typename Timeval, typename Word> struct guest_rusage
 {
-    struct linux_timeval32 ru_utime; /* user CPU time used */
-    struct linux_timeval32 ru_stime; /* system CPU time used */
-    long   ru_maxrss;        /* maximum resident set size */
-    long   ru_ixrss;         /* integral shared memory size */
-    long   ru_idrss;         /* integral unshared data size */
-    long   ru_isrss;         /* integral unshared stack size */
-    long   ru_minflt;        /* page reclaims (soft page faults) */
-    long   ru_majflt;        /* page faults (hard page faults) */
-    long   ru_nswap;         /* swaps */
-    long   ru_inblock;       /* block input operations */
-    long   ru_oublock;       /* block output operations */
-    long   ru_msgsnd;        /* IPC messages sent */
-    long   ru_msgrcv;        /* IPC messages received */
-    long   ru_nsignals;      /* signals received */
-    long   ru_nvcsw;         /* voluntary context switches */
-    long   ru_nivcsw;        /* involuntary context switches */
+    Timeval ru_utime, ru_stime;
+    Word ru_maxrss, ru_ixrss, ru_idrss, ru_isrss, ru_minflt, ru_majflt, ru_nswap;
+    Word ru_inblock, ru_oublock, ru_msgsnd, ru_msgrcv, ru_nsignals, ru_nvcsw, ru_nivcsw;
 };
-
-struct linux_rusage_syscall_x32
-{
-    struct linux_timeval_x32 ru_utime; /* user CPU time used */
-    struct linux_timeval_x32 ru_stime; /* system CPU time used */
-    long   ru_maxrss;        /* maximum resident set size */
-    long   ru_ixrss;         /* integral shared memory size */
-    long   ru_idrss;         /* integral unshared data size */
-    long   ru_isrss;         /* integral unshared stack size */
-    long   ru_minflt;        /* page reclaims (soft page faults) */
-    long   ru_majflt;        /* page faults (hard page faults) */
-    long   ru_nswap;         /* swaps */
-    long   ru_inblock;       /* block input operations */
-    long   ru_oublock;       /* block output operations */
-    long   ru_msgsnd;        /* IPC messages sent */
-    long   ru_msgrcv;        /* IPC messages received */
-    long   ru_nsignals;      /* signals received */
-    long   ru_nvcsw;         /* voluntary context switches */
-    long   ru_nivcsw;        /* involuntary context switches */
-};
+using linux_rusage32 = guest_rusage<linux_timeval_x32, uint32_t>;
+using linux_rusage64 = guest_rusage<linux_timeval, uint64_t>;
+static_assert( sizeof( linux_rusage32 ) == 72 && sizeof( linux_rusage64 ) == 144 && sizeof( m68_rusage ) == 24, "rusage ABI" );
 
 struct pollfd_syscall
 {
@@ -1029,14 +954,16 @@ struct sysinfo_syscall32
     uint32_t loads[ 3 ];
     uint32_t totalram;
     uint32_t freeram;
+    uint32_t sharedram;
     uint32_t bufferram;
     uint32_t totalswap;
     uint32_t freeswap;
     uint16_t procs;
+    uint8_t pad[ 2 ];
     uint32_t totalhigh;
     uint32_t freehigh;
     uint32_t mem_unit;
-    char _f[20-2*sizeof(long)-sizeof(int)];
+    uint8_t reserved[ 8 ];
 
     void swap_endianness()
     {
@@ -1046,6 +973,7 @@ struct sysinfo_syscall32
         loads[ 2 ] = swap_endian32( loads[ 2 ] );
         totalram = swap_endian32( totalram );
         freeram = swap_endian32( freeram );
+        sharedram = swap_endian32( sharedram );
         bufferram = swap_endian32( bufferram );
         totalswap = swap_endian32( totalswap );
         freeswap = swap_endian32( freeswap );
@@ -1067,14 +995,16 @@ struct sysinfo_syscall64
     uint64_t loads[ 3 ];
     uint64_t totalram;
     uint64_t freeram;
+    uint64_t sharedram;
     uint64_t bufferram;
     uint64_t totalswap;
     uint64_t freeswap;
     uint16_t procs;
+    uint8_t pad[ 6 ];
     uint64_t totalhigh;
     uint64_t freehigh;
     uint32_t mem_unit;
-    char _f[20-2*sizeof(long)-sizeof(int)];
+    uint8_t reserved[ 4 ];
 
     void swap_endianness()
     {
@@ -1084,6 +1014,7 @@ struct sysinfo_syscall64
         loads[ 2 ] = swap_endian64( loads[ 2 ] );
         totalram = swap_endian64( totalram );
         freeram = swap_endian64( freeram );
+        sharedram = swap_endian64( sharedram );
         bufferram = swap_endian64( bufferram );
         totalswap = swap_endian64( totalswap );
         freeswap = swap_endian64( freeswap );
@@ -1093,6 +1024,8 @@ struct sysinfo_syscall64
         mem_unit = swap_endian32( mem_unit );
     }
 };
+
+static_assert( sizeof( sysinfo_syscall32 ) == 64 && sizeof( sysinfo_syscall64 ) == 112, "sysinfo ABI" );
 
 struct iovec_syscall32
 {

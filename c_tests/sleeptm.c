@@ -18,6 +18,71 @@ extern "C" int clock_gettime( clockid_t id, struct timespec * result );
 extern "C" long syscall( long number, ... );
 #endif
 
+#if defined( __linux__ ) && !defined( WATCOM )
+#include <sys/syscall.h>
+#include <sys/sysinfo.h>
+#endif
+
+#if ( defined( __linux__ ) || defined( __mc68000__ ) ) && !defined( WATCOM )
+static bool check_kernel_layouts()
+{
+    // Exercise the actual traps, bypassing vDSO and libc time64 conversions.
+#ifdef __mc68000__
+    struct kernel_time { int64_t sec, fraction; };
+#else
+    struct kernel_time { long sec, fraction; };
+    struct { struct sysinfo info; uint32_t guard; } sys = {};
+    sys.guard = 12345;
+    if ( syscall( SYS_sysinfo, &sys.info ) || sys.guard != 12345 || !sys.info.mem_unit ||
+         !sys.info.totalram || sys.info.freeram > sys.info.totalram || sys.info.freeswap > sys.info.totalswap )
+    {
+        puts( "invalid sysinfo memory fields or size" );
+        return false;
+    }
+#endif
+    struct { kernel_time value; uint32_t guard; } clock = { { 123, 456 }, 789 };
+    if ( syscall( SYS_clock_gettime, 999, &clock.value ) != -1 || errno != EINVAL ||
+         clock.value.sec != 123 || clock.value.fraction != 456 || clock.guard != 789 )
+    {
+        puts( "invalid clock ID changed the result or returned the wrong error" );
+        return false;
+    }
+    if ( syscall( SYS_clock_gettime, 0, &clock.value ) || clock.value.sec <= 0 ||
+         (uint64_t) clock.value.fraction >= 1000000000 || clock.guard != 789 )
+    {
+        puts( "invalid clock_gettime result or size" );
+        return false;
+    }
+    if ( syscall( SYS_gettimeofday, &clock.value, 0 ) || clock.value.sec <= 0 ||
+         (uint64_t) clock.value.fraction >= 1000000 || clock.guard != 789 )
+    {
+        puts( "invalid gettimeofday result or size" );
+        return false;
+    }
+    const kernel_time invalid = { 0, 1000000000 };
+    if ( syscall( SYS_nanosleep, &invalid, 0 ) != -1 || errno != EINVAL )
+    {
+        puts( "nanosleep accepted invalid nanoseconds" );
+        return false;
+    }
+    const kernel_time past = { 1, 0 };
+    if ( syscall( SYS_clock_nanosleep, 0, 1, &past, 0 ) != 0 )
+    {
+        puts( "clock_nanosleep rejected an expired absolute deadline" );
+        return false;
+    }
+#ifdef SYS_clock_nanosleep_time64
+    const int64_t invalid64[] = { 0, 1000000000 };
+    if ( syscall( SYS_clock_nanosleep_time64, 0, 0, invalid64, 0 ) != -1 || errno != EINVAL )
+    {
+        puts( "clock_nanosleep_time64 accepted invalid nanoseconds" );
+        return false;
+    }
+#endif
+    return true;
+}
+#endif
+
 static const int64_t sleep_us = 200000;
 static const int64_t busy_us = 100000;
 static const int64_t watchdog_us = 1000000;
@@ -93,8 +158,25 @@ static bool take_sample( sample & value )
         return false;
     }
     value.usage.ru_utime.tv_usec = value.usage.ru_stime.tv_usec = -1;
-    if ( getrusage( RUSAGE_SELF, &value.usage ) != 0 ||
-         !valid_cpu_time( value.usage.ru_utime ) || !valid_cpu_time( value.usage.ru_stime ) )
+#if defined( __linux__ ) && !defined( WATCOM )
+    // Linux returns 18 kernel longs, even on SPARC where the uClibc timeval
+    // has been widened but its getrusage wrapper still uses the old trap.
+    struct { long words[18]; long guard; } raw = {};
+    raw.words[17] = -1;
+    raw.guard = 12345;
+    if ( syscall( SYS_getrusage, RUSAGE_SELF, raw.words ) || raw.words[17] < 0 || raw.guard != 12345 )
+    {
+        puts( "wrong getrusage size or missing counters" );
+        return false;
+    }
+    value.usage.ru_utime.tv_sec = raw.words[0];
+    value.usage.ru_utime.tv_usec = raw.words[1];
+    value.usage.ru_stime.tv_sec = raw.words[2];
+    value.usage.ru_stime.tv_usec = raw.words[3];
+#else
+    if ( getrusage( RUSAGE_SELF, &value.usage ) != 0 ) return false;
+#endif
+    if ( !valid_cpu_time( value.usage.ru_utime ) || !valid_cpu_time( value.usage.ru_stime ) )
     {
         puts( "getrusage(RUSAGE_SELF) failed or returned invalid CPU counters" );
         return false;
@@ -140,6 +222,9 @@ static bool check_phase( const char * name, const sample & start, const sample &
 
 int main()
 {
+#if ( defined( __linux__ ) || defined( __mc68000__ ) ) && !defined( WATCOM )
+    if ( !check_kernel_layouts() ) return 1;
+#endif
     const long ticks_per_second = sysconf( _SC_CLK_TCK );
     if ( ticks_per_second <= 0 )
     {

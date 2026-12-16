@@ -11,6 +11,62 @@ void show_error( const char * str )
     exit( 1 );
 }
 
+#if ( defined( __linux__ ) || defined( __mc68000__ ) ) && !defined( WATCOM ) && !defined( CPM68K )
+#include <stdint.h>
+#ifdef __mc68000__
+#include <linuxem.h>
+extern "C" long syscall( long number, ... );
+#else
+#include <sys/syscall.h>
+#endif
+
+static void check_file_syscalls( int fd )
+{
+    // Check the position without writing a large file. _llseek returns zero
+    // and writes the position to memory, unlike the 64-bit lseek syscall.
+#if defined( SYS__llseek )
+    int64_t position = -1;
+    if ( syscall( SYS__llseek, fd, 1, 29, &position, SEEK_SET ) != 0 || position != INT64_C( 4294967325 ) )
+        show_error( "_llseek lost a high word or returned nonzero status" );
+    if ( syscall( SYS__llseek, fd, 0, 0, &position, -1 ) != -1 || position != INT64_C( 4294967325 ) )
+        show_error( "failed _llseek changed the output" );
+#elif defined( __LP64__ )
+    if ( syscall( SYS_lseek, fd, INT64_C( 4294967325 ), SEEK_SET ) != INT64_C( 4294967325 ) ||
+         syscall( SYS_lseek, fd, -INT64_C( 4294967325 ), SEEK_CUR ) != 0 )
+        show_error( "lseek lost a signed 64-bit offset" );
+#endif
+    if ( lseek( fd, 0, SEEK_SET ) != 0 ) show_error( "rewind before writev" );
+
+    // Include an empty vector in the middle and verify the total and byte order.
+    struct part { const char * data; size_t length; };
+    const part parts[] = { { "abc", 3 }, { 0, 0 }, { "DE", 2 }, { "fg", 2 } };
+    if ( syscall( SYS_writev, fd, 0, 0 ) != 0 ) show_error( "empty writev" );
+    if ( syscall( SYS_writev, fd, parts, 1025 ) != -1 || errno != EINVAL )
+        show_error( "writev accepted too many vectors" );
+    if ( syscall( SYS_writev, fd, parts, 4 ) != 7 ) show_error( "writev byte count" );
+    char bytes[ 7 ];
+    if ( lseek( fd, 0, SEEK_SET ) != 0 || read( fd, bytes, sizeof( bytes ) ) != 7 ||
+         memcmp( bytes, "abcDEfg", 7 ) || lseek( fd, 0, SEEK_SET ) != 0 )
+        show_error( "writev contents" );
+#if defined( SYS_statx ) && !defined( __mc68000__ )
+    // Linux statx uses the same 256-byte layout on both word sizes. Read the
+    // published offsets independently of any host or emulator struct.
+    uint64_t data[33];
+    memset( data, 0xa5, sizeof( data ) );
+    if ( syscall( SYS_statx, -100, "trw.dat", 0, 0x200 /* STATX_SIZE */, data ) != 0 )
+        show_error( "statx size request" );
+    uint32_t mask;
+    memcpy( &mask, data, sizeof( mask ) );
+    if ( !( mask & 0x200 ) || data[5] != 7 || data[31] || data[32] != UINT64_C( 0xa5a5a5a5a5a5a5a5 ) )
+        show_error( "statx layout or size" );
+    if ( syscall( SYS_statx, fd, "", 0x1000 /* AT_EMPTY_PATH */, 0x7ff, data ) || data[5] != 7 )
+        show_error( "statx by descriptor" );
+    if ( syscall( SYS_statx, fd, "", 0, 0x7ff, data ) != -1 || errno != ENOENT || data[5] != 7 )
+        show_error( "failed statx changed the output" );
+#endif
+}
+#endif
+
 #define BUF_ELEMENTS 32
 static short buf[ BUF_ELEMENTS ];
 #define BUF_SIZE ( sizeof( buf ) )
@@ -36,6 +92,9 @@ int main()
     if ( -1 == fd )
         show_error( "unable to create data file" );
 
+#if ( defined( __linux__ ) || defined( __mc68000__ ) ) && !defined( WATCOM ) && !defined( CPM68K )
+    check_file_syscalls( fd );
+#endif
     int buf_bytes = sizeof( buf );
 
     for ( i = 0; i < 4096; i++ )

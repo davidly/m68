@@ -74,7 +74,7 @@ def compile_flags(app, opt, toolchain):
     if app == 'm68':
         flags += ['-DTARGET_BIG_ENDIAN', '-DM68', '-DNDEBUG']
     else:
-        flags += ['-fexceptions']
+        flags += ['-DCPM68K', '-fexceptions']
         if toolchain['host'] == 'windows' and version == '13.2.0':
             flags += ['-DWIN_GCC_HANG']
     includes = ['-I.', '-I./bits', '-I' + toolchain['include'],
