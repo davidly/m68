@@ -2444,6 +2444,39 @@ template <typename T> static int store_guest( CPUClass & cpu, REG_TYPE address, 
     return 0;
 }
 
+template <typename T> static int load_guest( CPUClass & cpu, REG_TYPE address, T & value )
+{
+    if ( !guest_range( address, sizeof( value ) ) )
+        return -1;
+    memcpy( &value, cpu.getmem( address ), sizeof( value ) );
+    return 0;
+}
+
+static inline uint32_t swap_endian_reg( uint32_t x ) { return swap_endian32( x ); }
+static inline uint64_t swap_endian_reg( uint64_t x ) { return swap_endian64( x ); }
+
+#ifndef _WIN32
+// Reads a null-terminated array of guest string pointers. Linux treats a null array as an empty one.
+static int load_guest_strings( CPUClass & cpu, REG_TYPE address, vector<char *> & strings )
+{
+    strings.clear();
+    for ( REG_TYPE entry = 1; address && entry; address += sizeof( entry ) )
+    {
+        if ( load_guest( cpu, address, entry ) < 0 )
+            return -1;
+        entry = swap_endian_reg( entry );
+        if ( !entry )
+            break;
+        if ( !guest_range( entry, 1 ) )
+            return -1;
+        strings.push_back( (char *) cpu.getmem( entry ) );
+        tracer.Trace( "    string %d = '%s'\n", (int) strings.size() - 1, strings.back() );
+    }
+    strings.push_back( 0 );
+    return 0;
+}
+#endif
+
 static int64_t guest_seek( int fd, int64_t offset, int origin )
 {
     if ( fd < 0 ) { errno = EBADF; return -1; }
@@ -2521,39 +2554,43 @@ static SIGNED_REG_TYPE guest_writev( CPUClass & cpu, int fd, REG_TYPE address, i
 #endif
 }
 
-static int guest_getrusage( CPUClass & cpu, int who, REG_TYPE address )
-{
-    if ( who != 0 && who != -1 && who != 1 ) { errno = EINVAL; return -1; }
 #if defined( M68 )
-    m68_rusage usage = {};
+using guest_rusage_syscall = m68_rusage;
 #elif defined( X32OS ) || defined( SPARCOS )
-    linux_rusage32 usage = {};
+using guest_rusage_syscall = linux_rusage32;
 #else
-    linux_rusage64 usage = {};
+using guest_rusage_syscall = linux_rusage64;
 #endif
-    uint64_t user_us = 0, system_us = 0;
-#ifdef _WIN32
-    // There are no terminated child process counters in the Windows emulation.
-    if ( who != -1 )
-    {
-        FILETIME created, exited, kernel, user;
-        BOOL ok = who == 1 ? GetThreadTimes( GetCurrentThread(), &created, &exited, &kernel, &user )
-                           : GetProcessTimes( GetCurrentProcess(), &created, &exited, &kernel, &user );
-        if ( !ok ) { errno = EIO; return -1; }
-        user_us = ( ( (uint64_t) user.dwHighDateTime << 32 ) | user.dwLowDateTime ) / 10;
-        system_us = ( ( (uint64_t) kernel.dwHighDateTime << 32 ) | kernel.dwLowDateTime ) / 10;
-    }
+
+static void set_rusage_times( guest_rusage_syscall & usage, uint64_t user_us, uint64_t system_us )
+{
+    auto set_time = []( decltype( usage.ru_utime ) & tv, uint64_t us ) {
+#if defined( X32OS ) || defined( SPARCOS )
+        tv.tv_sec = swap_endian32( (uint32_t) ( us / 1000000 ) );
 #else
+        tv.tv_sec = swap_endian64( us / 1000000 );
+#endif
+#if defined( X32OS ) || defined( SPARCOS ) || defined( M68 )
+        tv.tv_usec = swap_endian32( (uint32_t) ( us % 1000000 ) );
+#else
+        tv.tv_usec = swap_endian64( us % 1000000 );
+#endif
+    };
+    set_time( usage.ru_utime, user_us );
+    set_time( usage.ru_stime, system_us );
+}
+
+#ifndef _WIN32
 #if defined( __sparc__ ) && !defined( __arch64__ )
-    // uClibc time64 passes the buffer straight through to the time32 kernel ABI.
-    linux_rusage32 host = {};
-    if ( syscall( __NR_getrusage, who, &host ) != 0 ) return -1;
+// uClibc time64 passes the buffer straight through to the time32 kernel ABI.
+using host_rusage = linux_rusage32;
 #else
-    struct rusage host = {};
-    if ( getrusage( who, &host ) != 0 ) return -1;
+using host_rusage = struct rusage;
 #endif
-    user_us = (uint64_t) host.ru_utime.tv_sec * 1000000 + host.ru_utime.tv_usec;
-    system_us = (uint64_t) host.ru_stime.tv_sec * 1000000 + host.ru_stime.tv_usec;
+
+static int store_guest_rusage( CPUClass & cpu, REG_TYPE address, const host_rusage & host )
+{
+    guest_rusage_syscall usage = {};
 #if !defined( __mc68000__ ) && !defined( M68 )
     auto word = []( uint64_t value ) -> REG_TYPE {
         return sizeof( REG_TYPE ) == 4 ? swap_endian32( (uint32_t) value ) : (REG_TYPE) swap_endian64( value );
@@ -2577,22 +2614,63 @@ static int guest_getrusage( CPUClass & cpu, int who, REG_TYPE address )
     usage.ru_nvcsw = word( host.ru_nvcsw );
     usage.ru_nivcsw = word( host.ru_nivcsw );
 #endif
-#endif
-    auto set_time = []( decltype(usage.ru_utime) & tv, uint64_t us ) {
-#if defined( X32OS ) || defined( SPARCOS )
-        tv.tv_sec = swap_endian32( (uint32_t) ( us / 1000000 ) );
-#else
-        tv.tv_sec = swap_endian64( us / 1000000 );
-#endif
-#if defined( X32OS ) || defined( SPARCOS ) || defined( M68 )
-        tv.tv_usec = swap_endian32( (uint32_t) ( us % 1000000 ) );
-#else
-        tv.tv_usec = swap_endian64( us % 1000000 );
-#endif
-    };
-    set_time( usage.ru_utime, user_us );
-    set_time( usage.ru_stime, system_us );
+    set_rusage_times( usage, (uint64_t) host.ru_utime.tv_sec * 1000000 + host.ru_utime.tv_usec,
+                      (uint64_t) host.ru_stime.tv_sec * 1000000 + host.ru_stime.tv_usec );
     return store_guest( cpu, address, usage );
+}
+#endif
+
+static int guest_getrusage( CPUClass & cpu, int who, REG_TYPE address )
+{
+    if ( who != 0 && who != -1 && who != 1 ) { errno = EINVAL; return -1; }
+#ifdef _WIN32
+    guest_rusage_syscall usage = {};
+    uint64_t user_us = 0, system_us = 0;
+    // There are no terminated child process counters in the Windows emulation.
+    if ( who != -1 )
+    {
+        FILETIME created, exited, kernel, user;
+        BOOL ok = who == 1 ? GetThreadTimes( GetCurrentThread(), &created, &exited, &kernel, &user )
+                           : GetProcessTimes( GetCurrentProcess(), &created, &exited, &kernel, &user );
+        if ( !ok ) { errno = EIO; return -1; }
+        user_us = ( ( (uint64_t) user.dwHighDateTime << 32 ) | user.dwLowDateTime ) / 10;
+        system_us = ( ( (uint64_t) kernel.dwHighDateTime << 32 ) | kernel.dwLowDateTime ) / 10;
+    }
+    set_rusage_times( usage, user_us, system_us );
+    return store_guest( cpu, address, usage );
+#else
+    host_rusage host = {};
+#if defined( __sparc__ ) && !defined( __arch64__ )
+    if ( syscall( __NR_getrusage, who, &host ) != 0 ) return -1;
+#else
+    if ( getrusage( who, &host ) != 0 ) return -1;
+#endif
+    return store_guest_rusage( cpu, address, host );
+#endif
+}
+
+// The status and rusage addresses are optional.
+static int guest_wait4( CPUClass & cpu, int pid, REG_TYPE status_address, int options, REG_TYPE rusage_address )
+{
+    uint32_t status = 0;
+#ifdef _WIN32
+    int result = 0; // lie
+#else
+    host_rusage usage = {};
+#if defined( __sparc__ ) && !defined( __arch64__ )
+    int result = syscall( __NR_wait4, pid, &status, options, &usage );
+#else
+    int result = wait4( pid, (int *) &status, options, &usage );
+#endif
+    if ( result <= 0 ) // nothing was reaped, so there is nothing to store
+        return result;
+    if ( rusage_address && store_guest_rusage( cpu, rusage_address, usage ) < 0 )
+        return -1;
+#endif
+    status = swap_endian32( status );
+    if ( status_address && store_guest( cpu, status_address, status ) < 0 )
+        return -1;
+    return result;
 }
 
 void send_character( uint8_t c )
@@ -2724,48 +2802,47 @@ void emulator_invoke_svc( CPUClass & cpu )
         case emulator_sys_ugetrlimit:
         {
             uint32_t resource = ACCESS_REG( REG_ARG0 );
-            struct rlimit_syscall32 * prlimit = (struct rlimit_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+            struct rlimit_syscall32 limit = {};
             tracer.Trace( "  x86 ugetrlimit resource %u\n", resource );
             if ( 3 == resource ) // RLIMIT_STACK
             {
-                prlimit->rlim_cur = g_stack_commit;
-                prlimit->rlim_max = g_stack_commit;
-                tracer.Trace( "ugetrlimit stack cur=%08x max=%08x\n", prlimit->rlim_cur, prlimit->rlim_max );
+                limit.rlim_cur = g_stack_commit;
+                limit.rlim_max = g_stack_commit;
+                tracer.Trace( "ugetrlimit stack cur=%08x max=%08x\n", limit.rlim_cur, limit.rlim_max );
             }
             else
             {
-                prlimit->rlim_cur = 0xffffffff;
-                prlimit->rlim_max = 0xffffffff;
+                limit.rlim_cur = 0xffffffff;
+                limit.rlim_max = 0xffffffff;
             }
-            prlimit->swap_endianness(); // encode both fields in the guest byte order
-            update_result_errno( cpu, 0 );
+            limit.swap_endianness(); // encode both fields in the guest byte order
+            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG1 ), limit ) );
             break;
         }
         case emulator_sys_set_thread_area:
         {
-            struct linux_user_desc * pud = (linux_user_desc *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-            pud->swap_endianness();
-            tracer.Trace( "  entry number: %d\n", pud->entry_number );
+            struct linux_user_desc desc;
+            if ( load_guest( cpu, ACCESS_REG( REG_ARG0 ), desc ) < 0 ) { update_result_errno( cpu, -1 ); break; }
+            desc.swap_endianness();
+            tracer.Trace( "  entry number: %d\n", desc.entry_number );
             tracer.Trace( "  sizeof the struct: %u\n", sizeof( struct linux_user_desc ) );
-            tracer.Trace( "  base_addr: %#x\n", pud->base_addr );
-            tracer.Trace( "  limit: %#x\n", pud->limit );
-            if ( -1 == pud->entry_number )
+            tracer.Trace( "  base_addr: %#x\n", desc.base_addr );
+            tracer.Trace( "  limit: %#x\n", desc.limit );
+            if ( -1 == desc.entry_number )
             {
-                pud->entry_number = 1;
-                cpu.reg_gs() = pud->base_addr;
+                desc.entry_number = 1;
+                cpu.reg_gs() = desc.base_addr;
             }
-            pud->swap_endianness();
-            memcpy( & g_user_desc, pud, sizeof( *pud ) );
+            desc.swap_endianness();
+            g_user_desc = desc;
 
-            update_result_errno( cpu, 0 );
+            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG0 ), desc ) );
             break;
         }
 #endif //X32OS
         case emulator_sys_get_thread_area:
         {
-            struct linux_user_desc * pud = (linux_user_desc *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-            memcpy( pud, & g_user_desc, sizeof( *pud ) );
-            update_result_errno( cpu, 0 );
+            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG0 ), g_user_desc ) );
             break;
         }
 #if defined( X64OS ) || defined( X32OS )
@@ -2780,9 +2857,9 @@ void emulator_invoke_svc( CPUClass & cpu )
             else if ( 0x1002 == arch ) // ARCH_SET_FS
                 cpu.reg_fs() = pbase;
             else if ( 0x1003 == arch ) // ARCH_GET_FS
-                * (REG_TYPE *) cpu.getmem( pbase ) = cpu.reg_fs();
+                result = store_guest( cpu, pbase, swap_endian_reg( (REG_TYPE) cpu.reg_fs() ) );
             else if ( 0x1004 == arch ) // ARCH_GET_GS
-                * (REG_TYPE *) cpu.getmem( pbase ) = cpu.reg_gs();
+                result = store_guest( cpu, pbase, swap_endian_reg( (REG_TYPE) cpu.reg_gs() ) );
             else  // this cpu doesn't support shadow stacks or CET generally
             {
                 errno = EINVAL;
@@ -3134,14 +3211,14 @@ void emulator_invoke_svc( CPUClass & cpu )
             tracer.Trace( "  syscall command SYS_getrlimit\n" );
             int resource = (int) ACCESS_REG( REG_ARG0 );
 #if defined( X32OS ) || defined( SPARCOS ) || defined ( M68 )
-            struct rlimit_syscall32 * prlimit = (struct rlimit_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+            struct rlimit_syscall32 limit;
 #else
-            struct rlimit_syscall64 * prlimit = (struct rlimit_syscall64 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+            struct rlimit_syscall64 limit;
 #endif
 
-            prlimit->rlim_cur = ~decltype( prlimit->rlim_cur )( 0 );
-            prlimit->rlim_max = ~decltype( prlimit->rlim_max )( 0 );
-            update_result_errno( cpu, 0 );
+            limit.rlim_cur = ~decltype( limit.rlim_cur )( 0 );
+            limit.rlim_max = ~decltype( limit.rlim_max )( 0 );
+            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG1 ), limit ) );
             break;
         }
         case SYS_gettimeofday:
@@ -3176,17 +3253,7 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case SYS_wait4:
         {
-            REG_TYPE pid = ACCESS_REG( REG_ARG0 );
-            int * wstatus = (int *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            int options = (int) ACCESS_REG( REG_ARG2 );
-            struct rusage * rusage = ( 0 == ACCESS_REG( REG_ARG3 ) ) ? 0 : (struct rusage *) cpu.getmem( ACCESS_REG( REG_ARG3 ) );
-
-#ifdef _WIN32
-            int result = 0;
-            *wstatus = 0; // lie
-#else
-            int result = wait4( pid, wstatus, options, rusage );
-#endif
+            int result = guest_wait4( cpu, (int) ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ), (int) ACCESS_REG( REG_ARG2 ), ACCESS_REG( REG_ARG3 ) );
             update_result_errno( cpu, result );
             break;
         }
@@ -3194,35 +3261,18 @@ void emulator_invoke_svc( CPUClass & cpu )
         {
             char * path = (char *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
             tracer.Trace( "    path: '%s'\n", path );
-            REG_TYPE * argv = (REG_TYPE *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            REG_TYPE * envp = (REG_TYPE *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
-
-            char * local_argv[ 100 ];
-            int argc = 0;
-            while ( argv[ argc ] )
-            {
-                local_argv[ argc ] = (char *) cpu.getmem( argv[ argc ] );
-                tracer.Trace( "    argv[ %d ] = '%s'\n", argc, local_argv[ argc ] );
-                argc++;
-            }
-            local_argv[ argc ] = 0;
-
-            char * local_envp[ 100 ];
-            int envc = 0;
-            while ( envp[ envc ] )
-            {
-                local_envp[ envc ] = (char *) cpu.getmem( envp[ envc ] );
-                tracer.Trace( "    envp[ %d ] = '%s'\n", envc, local_envp[ envc ] );
-                envc++;
-            }
-            local_envp[ envc ] = 0;
-
 #ifdef _WIN32
             assert( false ); // determine if the target binary is 32 or 64 bit and invoke x32os or x64os to run it (if it's a static binary)
             int result = -1;
 #else
             tracer.Trace( "    calling execve\n" );
-            int result = execve( path, local_argv, local_envp ); // may be a 64-bit or a 32-bit process so the emulator can't for sure run it.
+            vector<char *> argv, envp;
+            if ( load_guest_strings( cpu, ACCESS_REG( REG_ARG1 ), argv ) < 0 || load_guest_strings( cpu, ACCESS_REG( REG_ARG2 ), envp ) < 0 )
+            {
+                update_result_errno( cpu, -1 );
+                break;
+            }
+            int result = execve( path, argv.data(), envp.data() ); // may be a 64-bit or a 32-bit process so the emulator can't for sure run it.
             assert( 0 != result ); // execve doesn't return on success
             tracer.Trace( "    result of execve: %d\n", result );
 #endif
@@ -3259,8 +3309,9 @@ void emulator_invoke_svc( CPUClass & cpu )
             // calling execve() or _exit(). Guest code that relies on genuine
             // shared memory across clone3 (e.g. real thread creation) isn't
             // supported - such a child never runs under the emulator at all.
-            uint64_t * pflags = (uint64_t *) cpu.getmem( ACCESS_REG( REG_ARG0 ) ); // struct clone_args starts with __u64 flags
-            uint64_t flags = pflags ? swap_endian64( *pflags ) : 0;
+            uint64_t flags; // struct clone_args starts with __u64 flags
+            if ( load_guest( cpu, ACCESS_REG( REG_ARG0 ), flags ) < 0 ) { update_result_errno( cpu, -1 ); break; }
+            flags = swap_endian64( flags );
             tracer.Trace( "  syscall command SYS_clone3, flags %#llx\n", flags );
 
 #if !defined( _WIN32 ) && !defined( __mc68000__ )
@@ -3288,29 +3339,21 @@ void emulator_invoke_svc( CPUClass & cpu )
         case emulator_sys_pipe:
         case SYS_pipe2:
         {
-            int * pipefd = (int *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-            int flags = ( SYS_pipe2 == syscall_id ) ? (int) ACCESS_REG( REG_ARG1 ) : 0;
+            int pipefd[ 2 ] = { -1, -1 };
 #ifdef _WIN32
             assert( false );
             int result = -1;
 #elif defined( __APPLE__ ) // no pipe2 on macOS
             int result = macos_pipe2( pipefd );
 #else
+            int flags = ( SYS_pipe2 == syscall_id ) ? (int) ACCESS_REG( REG_ARG1 ) : 0;
             int result = pipe2( pipefd, flags );
+#endif //_WIN32
             if ( -1 != result )
             {
-                if ( 4 == sizeof( int ) )
-                {
-                    pipefd[ 0 ] = swap_endian32( pipefd[ 0 ] );
-                    pipefd[ 1 ] = swap_endian32( pipefd[ 1 ] );
-                }
-                else
-                {
-                    pipefd[ 0 ] = swap_endian64( pipefd[ 0 ] );
-                    pipefd[ 1 ] = swap_endian64( pipefd[ 1 ] );
-                }
+                uint32_t guest_fds[ 2 ] = { swap_endian32( (uint32_t) pipefd[ 0 ] ), swap_endian32( (uint32_t) pipefd[ 1 ] ) };
+                result = store_guest( cpu, ACCESS_REG( REG_ARG0 ), guest_fds );
             }
-#endif //_WIN32
             update_result_errno( cpu, result );
             break;
         }
@@ -3986,14 +4029,15 @@ void emulator_invoke_svc( CPUClass & cpu )
 #ifdef X32OS
             if ( SYS_mmap == syscall_id )
             {
-                struct mmap_args_x86 * args = (struct mmap_args_x86 *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-                args->swap_endianness();
-                addr_hint = args->addr;
-                length = args->len;
-                prot = (int) args->prot;
-                flags = (int) args->flags;
-                fd = (int) args->fd;
-                offset = (size_t) args->offset;
+                struct mmap_args_x86 args;
+                if ( load_guest( cpu, ACCESS_REG( REG_ARG0 ), args ) < 0 ) { update_result_errno( cpu, -1 ); break; }
+                args.swap_endianness();
+                addr_hint = args.addr;
+                length = args.len;
+                prot = (int) args.prot;
+                flags = (int) args.flags;
+                fd = (int) args.fd;
+                offset = (size_t) args.offset;
             }
             else
 #endif //X32OS
@@ -4479,15 +4523,17 @@ void emulator_invoke_svc( CPUClass & cpu )
                 break;
             }
 
-            uint32_t * paddr = (uint32_t *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
+            uint32_t current = 0;
+            if ( load_guest( cpu, ACCESS_REG( REG_ARG0 ), current ) < 0 ) { update_result_errno( cpu, -1 ); break; }
+            current = swap_endian32( current );
             int futex_op = (int) ACCESS_REG( REG_ARG1 ) & (~128); // strip "private" flags
             uint32_t value = (uint32_t) ACCESS_REG( REG_ARG2 );
 
-            tracer.Trace( "  futex all paddr %p (%d), futex_op %d, val %d\n", paddr, ( 0 == paddr ) ? -666 : *paddr, futex_op, value );
+            tracer.Trace( "  futex address %llx (%d), futex_op %d, val %d\n", (uint64_t) ACCESS_REG( REG_ARG0 ), current, futex_op, value );
 
             if ( 0 == futex_op ) // FUTEX_WAIT
             {
-                if ( *paddr != value )
+                if ( current != value )
                     ACCESS_REG( REG_RESULT ) = 11; // EAGAIN
                 else
                     ACCESS_REG( REG_RESULT ) = 0;
@@ -4567,8 +4613,12 @@ void emulator_invoke_svc( CPUClass & cpu )
             time_t t = time( 0 );
             if ( 0 != ACCESS_REG( REG_ARG0 ) )
             {
-                uint64_t * ptime = (uint64_t *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-                *ptime = swap_endian64( t );
+#ifdef X32OS
+                uint32_t guest_time = swap_endian32( (uint32_t) t ); // time_t is 32 bits for this i386 syscall
+#else
+                uint64_t guest_time = swap_endian64( t );
+#endif
+                if ( store_guest( cpu, ACCESS_REG( REG_ARG0 ), guest_time ) < 0 ) { update_result_errno( cpu, -1 ); break; }
             }
             update_result_errno( cpu, (REG_TYPE) t );
             break;
@@ -4578,26 +4628,25 @@ void emulator_invoke_svc( CPUClass & cpu )
             // this function is long obsolete, but older apps call it and it's still supported on recent Linux builds
 
 #if defined( M68 ) || defined( SPARCOS ) || defined( X32OS )
-            struct linux_tms_syscall32 * ptms = ( 0 != ACCESS_REG( REG_ARG0 ) ) ? (struct linux_tms_syscall32 *) cpu.getmem( ACCESS_REG( REG_ARG0 ) ) : 0;
+            struct linux_tms_syscall32 guest_tms = {};
 #else
-            struct linux_tms_syscall * ptms = ( 0 != ACCESS_REG( REG_ARG0 ) ) ? (struct linux_tms_syscall *) cpu.getmem( ACCESS_REG( REG_ARG0 ) ) : 0;
+            struct linux_tms_syscall guest_tms = {};
 #endif //M68 or SPARCOS
 
-            if ( 0 != ptms ) // 0 is legal if callers just want the return value
+            if ( 0 != ACCESS_REG( REG_ARG0 ) ) // 0 is legal if callers just want the return value
             {
-                memset( ptms, 0, sizeof ( *ptms ) );
 #ifdef _WIN32
                 FILETIME ftCreation, ftExit, ftKernel, ftUser;
                 if ( GetProcessTimes( GetCurrentProcess(), &ftCreation, &ftExit, &ftKernel, &ftUser ) )
                 {
-                    ptms->tms_utime = ( ( (uint64_t) ftUser.dwHighDateTime << 32) + ftUser.dwLowDateTime ) / 100000; // 100ns to hundredths of a second
-                    ptms->tms_stime = ( ( (uint64_t) ftKernel.dwHighDateTime << 32 ) + ftKernel.dwLowDateTime ) / 100000;
+                    guest_tms.tms_utime = ( ( (uint64_t) ftUser.dwHighDateTime << 32) + ftUser.dwLowDateTime ) / 100000; // 100ns to hundredths of a second
+                    guest_tms.tms_stime = ( ( (uint64_t) ftKernel.dwHighDateTime << 32 ) + ftKernel.dwLowDateTime ) / 100000;
 #if defined( M68 ) || defined( SPARCOS ) || defined( X32OS )
-                    ptms->tms_utime = swap_endian32( ptms->tms_utime );
-                    ptms->tms_stime = swap_endian32( ptms->tms_stime );
+                    guest_tms.tms_utime = swap_endian32( guest_tms.tms_utime );
+                    guest_tms.tms_stime = swap_endian32( guest_tms.tms_stime );
 #else
-                    ptms->tms_utime = swap_endian64( ptms->tms_utime );
-                    ptms->tms_stime = swap_endian64( ptms->tms_stime );
+                    guest_tms.tms_utime = swap_endian64( guest_tms.tms_utime );
+                    guest_tms.tms_stime = swap_endian64( guest_tms.tms_stime );
 #endif //M68 or SPARCOS
                 }
                 else
@@ -4605,22 +4654,23 @@ void emulator_invoke_svc( CPUClass & cpu )
 #else //_WIN32
                 struct tms local_tms; // on 32-bit systems the members are 32 bit.
                 times( &local_tms );
-                ptms->tms_utime = local_tms.tms_utime;
-                ptms->tms_stime = local_tms.tms_stime;
-                ptms->tms_cutime = local_tms.tms_cutime;
-                ptms->tms_cstime = local_tms.tms_cstime;
+                guest_tms.tms_utime = local_tms.tms_utime;
+                guest_tms.tms_stime = local_tms.tms_stime;
+                guest_tms.tms_cutime = local_tms.tms_cutime;
+                guest_tms.tms_cstime = local_tms.tms_cstime;
 #if defined( M68 ) || defined( SPARCOS ) || defined( X32OS )
-                ptms->tms_utime = swap_endian32( ptms->tms_utime );
-                ptms->tms_stime = swap_endian32( ptms->tms_stime );
-                ptms->tms_cutime = swap_endian32( ptms->tms_cutime );
-                ptms->tms_cstime = swap_endian32( ptms->tms_cstime );
+                guest_tms.tms_utime = swap_endian32( guest_tms.tms_utime );
+                guest_tms.tms_stime = swap_endian32( guest_tms.tms_stime );
+                guest_tms.tms_cutime = swap_endian32( guest_tms.tms_cutime );
+                guest_tms.tms_cstime = swap_endian32( guest_tms.tms_cstime );
 #else
-                ptms->tms_utime = swap_endian64( ptms->tms_utime );
-                ptms->tms_stime = swap_endian64( ptms->tms_stime );
-                ptms->tms_cutime = swap_endian64( ptms->tms_cutime );
-                ptms->tms_cstime = swap_endian64( ptms->tms_cstime );
+                guest_tms.tms_utime = swap_endian64( guest_tms.tms_utime );
+                guest_tms.tms_stime = swap_endian64( guest_tms.tms_stime );
+                guest_tms.tms_cutime = swap_endian64( guest_tms.tms_cutime );
+                guest_tms.tms_cstime = swap_endian64( guest_tms.tms_cstime );
 #endif //M68 or SPARCOS
 #endif //_WIN32
+                if ( store_guest( cpu, ACCESS_REG( REG_ARG0 ), guest_tms ) < 0 ) { update_result_errno( cpu, -1 ); break; }
             }
 
             // ticks is generally in hundredths of a second per sysconf( _SC_CLK_TCK )
@@ -4722,10 +4772,11 @@ void emulator_invoke_svc( CPUClass & cpu )
             SIGNED_REG_TYPE result = 0;
 
 #if defined(_WIN32) || defined(__APPLE__) || defined( __mc68000__ )
-            int * pbuf = (int *) buf;
-            size_t count = buflen / sizeof( int );
-            for ( size_t i = 0; i < count; i++ )
-                pbuf[ i ] = (int) rand64();
+            for ( size_t i = 0; i < buflen; i += sizeof( uint64_t ) )
+            {
+                uint64_t r = rand64();
+                memcpy( (uint8_t *) buf + i, &r, get_min( sizeof( r ), (size_t) buflen - i ) );
+            }
             result = buflen;
 #else
             result = getrandom( buf, buflen, flags );
@@ -4871,7 +4922,8 @@ void emulator_invoke_svc( CPUClass & cpu )
             const char * pathname = (const char *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
             tracer.Trace( "    stat on path '%s'\n", pathname );
             tracer.Trace( "    sizeof linux_syscall_x32_stat: %u\n", (int) sizeof( struct linux_syscall_x32_stat ) );
-            struct linux_syscall_x32_stat * pout = (struct linux_syscall_x32_stat *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
+            struct linux_syscall_x32_stat guest_stat = {};
+            auto * pout = &guest_stat;
             int result = 0;
 
 #ifdef _WIN32
@@ -4951,6 +5003,8 @@ void emulator_invoke_svc( CPUClass & cpu )
             }
 #endif //_WIN32
 
+            if ( 0 == result )
+                result = store_guest( cpu, ACCESS_REG( REG_ARG1 ), guest_stat );
             update_result_errno( cpu, result );
             break;
         }
@@ -4960,8 +5014,8 @@ void emulator_invoke_svc( CPUClass & cpu )
             const char * pathname = (const char *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
             tracer.Trace( "    stat64 on path '%s'\n", pathname );
             tracer.Trace( "    sizeof linux_syscall_x32_stat64: %u\n", (int) sizeof( struct linux_syscall_x32_stat64 ) );
-            struct linux_syscall_x32_stat64 * pout = (struct linux_syscall_x32_stat64 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            memset( pout, 0, sizeof( *pout ) );
+            struct linux_syscall_x32_stat64 guest_stat = {};
+            auto * pout = &guest_stat;
             int result = 0;
 
 #ifdef _WIN32
@@ -5037,23 +5091,21 @@ void emulator_invoke_svc( CPUClass & cpu )
             }
 #endif //_WIN32
 
+            if ( 0 == result )
+                result = store_guest( cpu, ACCESS_REG( REG_ARG1 ), guest_stat );
             update_result_errno( cpu, result );
             break;
         }
 #ifdef X32OS
         case emulator_sys_waitpid: // only called by x86 32-bit linux apps. only used by the Free Pascal Compiler
         {
-            REG_TYPE pid = ACCESS_REG( REG_ARG0 );
-            int * wstatus = (int *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            int options = (int) ACCESS_REG( REG_ARG2 );
+            int result = guest_wait4( cpu, (int) ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ), (int) ACCESS_REG( REG_ARG2 ), 0 );
 #ifdef _WIN32
-            int result = pid;
-            *wstatus = 0; // lie and say the process exited cleanly
-#else
-            int result = waitpid( pid, wstatus, options );
+            if ( 0 == result )
+                result = (int) ACCESS_REG( REG_ARG0 ); // lie and say the process exited cleanly
 #endif
-            tracer.Trace( "    waitpid result %#x, wstatus %#x\n", result, *wstatus );
-            update_result_errno( cpu, result ); // for now just pretend it worked
+            tracer.Trace( "    waitpid result %#x\n", result );
+            update_result_errno( cpu, result );
             break;
         }
         case emulator_sys_chmod: // only called by x86 32-bit linux apps. only used by the Free Pascal Compiler
@@ -5069,8 +5121,8 @@ void emulator_invoke_svc( CPUClass & cpu )
             int fd = (int) ACCESS_REG( REG_ARG0 );
             tracer.Trace( "    fstat64 on fd %d\n", fd );
             tracer.Trace( "    sizeof linux_syscall_x32_stat64: %u\n", (int) sizeof( struct linux_syscall_x32_stat64 ) );
-            struct linux_syscall_x32_stat64 * pout = (struct linux_syscall_x32_stat64 *) cpu.getmem( ACCESS_REG( REG_ARG1 ) );
-            memset( pout, 0, sizeof( *pout ) );
+            struct linux_syscall_x32_stat64 guest_stat = {};
+            auto * pout = &guest_stat;
             int result = 0;
 
 #ifdef _WIN32
@@ -5142,6 +5194,8 @@ void emulator_invoke_svc( CPUClass & cpu )
             }
 #endif //_WIN32
 
+            if ( 0 == result )
+                result = store_guest( cpu, ACCESS_REG( REG_ARG1 ), guest_stat );
             update_result_errno( cpu, result );
             break;
         }
@@ -5284,14 +5338,15 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case SYS_ppoll_time32:
         {
-            struct pollfd_syscall * pfds = (struct pollfd_syscall *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
             int nfds = (int) ACCESS_REG( REG_ARG1 );
-            struct timespec_syscall * pts = (struct timespec_syscall *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
-            int * psigmask = (int *) ( ( 0 == ACCESS_REG( REG_ARG3 ) ) ? 0 : cpu.getmem( ACCESS_REG( REG_ARG3 ) ) );
-
             tracer.Trace( "  count of file descriptors: %d\n", nfds );
             for ( int i = 0; i < nfds; i++ )
-                tracer.Trace( "    fd %d: %d\n", i, pfds[ i ].fd );
+            {
+                struct pollfd_syscall pfd;
+                if ( load_guest( cpu, (REG_TYPE) ( ACCESS_REG( REG_ARG0 ) + i * sizeof( pfd ) ), pfd ) < 0 )
+                    break;
+                tracer.Trace( "    fd %d: %d\n", i, swap_endian32( pfd.fd ) );
+            }
 
             // lie and say no I/O is ready
             ACCESS_REG( REG_RESULT ) = 0;
@@ -5435,7 +5490,8 @@ void emulator_invoke_svc( CPUClass & cpu )
             }
 #endif
             request &= 0xffff;
-            struct local_kernel_termios * pt = (struct local_kernel_termios *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
+            struct local_kernel_termios guest_termios = {};
+            struct local_kernel_termios * pt = &guest_termios;
             errno = ENOTTY;
             int result = -1;
 
@@ -5459,12 +5515,13 @@ void emulator_invoke_svc( CPUClass & cpu )
                             tracer.Trace( "    sizeof local_kernel_termios: %u\n", (int) sizeof( *pt ) );
                             *pt = g_termios;
                             pt->swap_endianness();
-                            update_result_errno( cpu, 0 );
+                            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG2 ), guest_termios ) );
                             break;
                         }
                         else if ( 0x5402 == request || 0x5404 == request || // TCSETS or TCSETSF (x86/ARM)
                                   0x5409 == request || 0x540a == request || 0x540b == request ) // TCSETS/TCSETSW/TCSETSF (sparc)
                         {
+                            if ( load_guest( cpu, ACCESS_REG( REG_ARG2 ), guest_termios ) < 0 ) { update_result_errno( cpu, -1 ); break; }
                             pt->swap_endianness();
                             if ( isatty( fd ) )
                             {
@@ -5503,12 +5560,14 @@ void emulator_invoke_svc( CPUClass & cpu )
                             tracer.Trace( "  ioctl queried termios on fd %u, sizeof local_kernel_termios %zd, sizeof termios %zd\n",
                                           fd, sizeof( struct local_kernel_termios ), sizeof( struct termios ) );
                             pt->swap_endianness();
+                            result = store_guest( cpu, ACCESS_REG( REG_ARG2 ), guest_termios );
                         }
                         else if ( 0x5402 == request || 0x5404 == request || // TCSETS or TCSETSF (x86/ARM)
                                   0x5409 == request || 0x540a == request || 0x540b == request ) // TCSETS/TCSETSW/TCSETSF (sparc)
                         {
                             struct termios val;
                             memset( &val, 0, sizeof val );
+                            if ( load_guest( cpu, ACCESS_REG( REG_ARG2 ), guest_termios ) < 0 ) { update_result_errno( cpu, -1 ); break; }
                             tracer.TraceBinaryData( (uint8_t *) pt, sizeof( struct local_kernel_termios ), 4 );
                             pt->swap_endianness();
 
@@ -5564,7 +5623,8 @@ void emulator_invoke_svc( CPUClass & cpu )
 
                         {
                             tracer.Trace( "  tiocg winsize on stdout\n" );
-                            struct winsize_syscall *pws = (struct winsize_syscall *) cpu.getmem( ACCESS_REG( REG_ARG2 ) );
+                            struct winsize_syscall guest_winsize = {};
+                            struct winsize_syscall * pws = &guest_winsize;
 
                             #ifdef _WIN32
                                 CONSOLE_SCREEN_BUFFER_INFO csbi;
@@ -5585,6 +5645,8 @@ void emulator_invoke_svc( CPUClass & cpu )
                             #endif // _WIN32
 
                             pws->swap_endianness();
+                            if ( 0 == result )
+                                result = store_guest( cpu, ACCESS_REG( REG_ARG2 ), guest_winsize );
                         } // tiocgwinsz
                 } // isatty
             } // fd is <= 2
@@ -6333,6 +6395,12 @@ vector<char> g_string_table;      // strings in the elf image
 vector<ElfSymbol64> g_symbols;    // symbols in the elf image
 vector<ElfSymbol32> g_symbols32;  // symbols in the elf image
 
+// Returns an empty string for offsets outside of the table: stripped images may not have one
+static const char * elf_string( const vector<char> & table, size_t offset )
+{
+    return ( offset < table.size() ) ? table.data() + offset : "";
+} //elf_string
+
 // returns the best guess for a symbol name for the address
 
 #if defined( M68 ) || defined( SPARCOS ) || defined( X32OS )
@@ -6384,7 +6452,7 @@ const char * emulator_symbol_lookup( uint32_t address, uint32_t & offset )
     if ( 0 != psym )
     {
         offset = address - psym->value;
-        return & g_string_table[ psym->name ];
+        return elf_string( g_string_table, psym->name );
     }
 
     offset = 0;
@@ -6418,7 +6486,7 @@ const char * emulator_symbol_lookup( uint64_t address, uint64_t & offset )
     if ( 0 != psym )
     {
         offset = address - psym->value;
-        return & g_string_table[ psym->name ];
+        return elf_string( g_string_table, psym->name );
     }
 
     offset = 0;
@@ -8809,6 +8877,7 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
                 read = fread( section_names_string_table.data(), head.size, 1, fp );
                 if ( 1 != read )
                     usage( "can't read string table\n" );
+                section_names_string_table.push_back( 0 );
 
                 tracer.Trace( "section names string table:\n" );
                 tracer.TraceBinaryData( (uint8_t *) section_names_string_table.data(), (uint32_t) head.size, 4 );
@@ -8820,6 +8889,7 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
                 read = fread( g_string_table.data(), head.size, 1, fp );
                 if ( 1 != read )
                     usage( "can't read string table\n" );
+                g_string_table.push_back( 0 );
 
                 tracer.Trace( "main string table:\n" );
                 tracer.TraceBinaryData( (uint8_t *) g_string_table.data(), (uint32_t) head.size, 4 );
@@ -8846,7 +8916,7 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
         head.swap_endianness();
 
         tracer.Trace( "  type: %x / %s\n", head.type, head.show_type() );
-        tracer.Trace( "  name %s, offset: %x\n", & section_names_string_table[ head.name_offset ], head.name_offset );
+        tracer.Trace( "  name %s, offset: %x\n", elf_string( section_names_string_table, head.name_offset ), head.name_offset );
         tracer.Trace( "  flags: %x / %s\n", head.flags, head.show_flags() );
         tracer.Trace( "  address: %x\n", head.address );
         tracer.Trace( "  offset: %x\n", head.offset );
@@ -8856,10 +8926,10 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
         tracer.Trace( "  address_alignment: %x\n", head.address_alignment );
         tracer.Trace( "  entry_size: %x\n", head.entry_size );
 
-        if ( !strcmp( ".tbss", & section_names_string_table[ head.name_offset ] ) )
+        if ( !strcmp( ".tbss", elf_string( section_names_string_table, head.name_offset ) ) )
             tracer.Trace( "tbss: %#x, size %#x\n", head.address, head.size );
 
-        if ( !strcmp( ".eh_frame", & section_names_string_table[ head.name_offset ] ) )
+        if ( !strcmp( ".eh_frame", elf_string( section_names_string_table, head.name_offset ) ) )
             the_EH_FRAME_BEGIN = head.address;
 
         if ( 2 == head.type )
@@ -8878,7 +8948,7 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
     {
         g_symbols32[se].swap_endianness();
 
-        if ( ( 0 == g_symbols32[se].name ) || ( '$' == g_string_table[ g_symbols32[se].name ] ) )
+        if ( ( 0 == g_symbols32[se].name ) || ( '$' == *elf_string( g_string_table, g_symbols32[se].name ) ) )
             g_symbols32[se].value = 0;
     }
 
@@ -8924,7 +8994,7 @@ static bool load_image32( FILE * fp, const char * pimage, char * const * in_argv
     tracer.Trace( "     address      size  name\n" );
 
     for ( size_t se = 0; se < g_symbols32.size(); se++ )
-        tracer.Trace( "    %8x  %8x  %s\n", g_symbols32[ se ].value, g_symbols32[ se ].size, & g_string_table[ g_symbols32[ se ].name ] );
+        tracer.Trace( "    %8x  %8x  %s\n", g_symbols32[ se ].value, g_symbols32[ se ].size, elf_string( g_string_table, g_symbols32[ se ].name ) );
 
     // memory map from high to low addresses:
     //     <end of allocated memory>
@@ -9559,6 +9629,7 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
                 read = fread( section_names_string_table.data(), head.size, 1, fp );
                 if ( 1 != read )
                     usage( "can't read string table\n" );
+                section_names_string_table.push_back( 0 );
 
                 tracer.Trace( "section names string table:\n" );
                 tracer.TraceBinaryData( (uint8_t *) section_names_string_table.data(), (uint32_t) head.size, 4 );
@@ -9570,6 +9641,7 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
                 read = fread( g_string_table.data(), head.size, 1, fp );
                 if ( 1 != read )
                     usage( "can't read string table\n" );
+                g_string_table.push_back( 0 );
 
                 tracer.Trace( "main string table:\n" );
                 tracer.TraceBinaryData( (uint8_t *) g_string_table.data(), (uint32_t) head.size, 4 );
@@ -9593,7 +9665,7 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
 
         head.swap_endianness();
         tracer.Trace( "  type: %x / %s\n", head.type, head.show_type() );
-        tracer.Trace( "  name %s, offset: %x\n", & section_names_string_table[ head.name_offset ], head.name_offset );
+        tracer.Trace( "  name %s, offset: %x\n", elf_string( section_names_string_table, head.name_offset ), head.name_offset );
         tracer.Trace( "  flags: %llx / %s\n", head.flags, head.show_flags() );
         tracer.Trace( "  address: %llx\n", head.address );
         tracer.Trace( "  offset: %llx\n", head.offset );
@@ -9603,7 +9675,7 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
         tracer.Trace( "  address_alignment: %llx\n", head.address_alignment );
         tracer.Trace( "  entry_size: %llx\n", head.entry_size );
 
-        if ( !strcmp( ".tbss", & section_names_string_table[ head.name_offset ] ) )
+        if ( !strcmp( ".tbss", elf_string( section_names_string_table, head.name_offset ) ) )
             tracer.Trace( "tbss: %#llx, size %#llx\n", head.address, head.size );
 
         if ( 2 == head.type )
@@ -9622,7 +9694,7 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
     {
         g_symbols[se].swap_endianness();
 
-        if ( ( 0 == g_symbols[se].name ) || ( '$' == g_string_table[ g_symbols[se].name ] ) )
+        if ( ( 0 == g_symbols[se].name ) || ( '$' == *elf_string( g_string_table, g_symbols[se].name ) ) )
             g_symbols[se].value = 0;
     }
 
@@ -9667,7 +9739,7 @@ static bool load_image( const char * pimage, char * const * app_argv, int app_ar
     tracer.Trace( "             address              size  name\n" );
 
     for ( size_t se = 0; se < g_symbols.size(); se++ )
-        tracer.Trace( "    %16llx  %16llx  %s\n", g_symbols[ se ].value, g_symbols[ se ].size, & g_string_table[ g_symbols[ se ].name ] );
+        tracer.Trace( "    %16llx  %16llx  %s\n", g_symbols[ se ].value, g_symbols[ se ].size, elf_string( g_string_table, g_symbols[ se ].name ) );
 
     // memory map from high to low addresses:
     //     <end of allocated memory>
@@ -10086,13 +10158,14 @@ static void elf_info32( FILE * fp, bool verbose )
 
         if ( 3 == head.type )
         {
-            if ( 0 == string_table.size() )
+            if ( sh != ehead.section_with_section_names )
             {
                 string_table.resize( head.size );
                 fseek( fp, (long) head.offset, SEEK_SET );
                 read = fread( string_table.data(), 1, head.size, fp );
                 if ( 0 == read )
                     usage( "can't read string table\n" );
+                string_table.push_back( 0 );
             }
             else
             {
@@ -10101,6 +10174,7 @@ static void elf_info32( FILE * fp, bool verbose )
                 read = fread( shstr_table.data(), 1, head.size, fp );
                 if ( 0 == read )
                     usage( "can't read shstr table\n" );
+                shstr_table.push_back( 0 );
             }
         }
     }
@@ -10123,7 +10197,7 @@ static void elf_info32( FILE * fp, bool verbose )
         head.swap_endianness();
 
         printf( "  %2u", sh );
-        printf( " %-20s", & shstr_table[ head.name_offset ] );
+        printf( " %-20s", elf_string( shstr_table, head.name_offset ) );
         printf( " %-32s", head.show_type() );
         printf( " %08x", head.address );
         printf( " %08x", head.offset );
@@ -10149,7 +10223,7 @@ static void elf_info32( FILE * fp, bool verbose )
                     ElfSymbol32 & sym_entry = symbols[ sym ];
                     sym_entry.swap_endianness();
 
-                    printf( "     name:  %x == %s\n",   sym_entry.name, ( 0 == sym_entry.name ) ? "" : & string_table[ sym_entry.name ] );
+                    printf( "     name:  %x == %s\n",   sym_entry.name, ( 0 == sym_entry.name ) ? "" : elf_string( string_table, sym_entry.name ) );
                     printf( "     info:  %x == %s\n",   sym_entry.info, sym_entry.show_info() );
                     printf( "     other: %x == %s\n",   sym_entry.other, sym_entry.show_other() );
                     printf( "     shndx: %x\n",   sym_entry.shndx );
@@ -10293,13 +10367,14 @@ static void elf_info( const char * pimage, bool verbose )
         head.swap_endianness();
         if ( 3 == head.type )
         {
-            if ( 0 == string_table.size() )
+            if ( sh != ehead.section_with_section_names )
             {
                 string_table.resize( head.size );
                 fseek( fp, (long) head.offset, SEEK_SET );
                 read = fread( string_table.data(), 1, head.size, fp );
                 if ( 0 == read )
                     usage( "can't read string table\n" );
+                string_table.push_back( 0 );
             }
             else
             {
@@ -10308,6 +10383,7 @@ static void elf_info( const char * pimage, bool verbose )
                 read = fread( shstr_table.data(), 1, head.size, fp );
                 if ( 0 == read )
                     usage( "can't read shstr table\n" );
+                shstr_table.push_back( 0 );
             }
         }
     }
@@ -10329,7 +10405,7 @@ static void elf_info( const char * pimage, bool verbose )
 
         head.swap_endianness();
         printf( "  %2u", sh );
-        printf( " %-20s", & shstr_table[ head.name_offset ] );
+        printf( " %-20s", elf_string( shstr_table, head.name_offset ) );
         printf( " %-32s", head.show_type() );
         printf( " %08" PRIx64, head.address );
         printf( " %08" PRIx64, head.offset );
@@ -10354,7 +10430,7 @@ static void elf_info( const char * pimage, bool verbose )
                     printf( "    symbol # %zd\n", sym );
                     ElfSymbol64 & sym_entry = symbols[ sym ];
 
-                    printf( "     name:  %x == %s\n",   sym_entry.name, ( 0 == sym_entry.name ) ? "" : & string_table[ sym_entry.name ] );
+                    printf( "     name:  %x == %s\n",   sym_entry.name, ( 0 == sym_entry.name ) ? "" : elf_string( string_table, sym_entry.name ) );
                     printf( "     info:  %x == %s\n",   sym_entry.info, sym_entry.show_info() );
                     printf( "     other: %x == %s\n",   sym_entry.other, sym_entry.show_other() );
                     printf( "     shndx: %x\n",   sym_entry.shndx );
