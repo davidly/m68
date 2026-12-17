@@ -8134,7 +8134,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 tracer.Trace( "  search for first match of '%s'\n", acFilename );
                 CloseFindFirst();
 
-#ifdef _MSC_VER
+#ifdef _WIN32
                 BOOL found = FALSE;
                 WIN32_FIND_DATAA fd = {0};
                 g_hFindFirst = FindFirstFileA( acFilename, &fd );
@@ -8165,7 +8165,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                     CloseFindFirst();
                     tracer.Trace( "WARNING: find first file couldn't find a single match\n" );
                 }
-#else //_MSC_VER
+#else //_WIN32
                 LINUX_FIND_DATA fd = {0};
                 g_FindFirst = FindFirstFileLinux( acFilename, fd );
                 if ( 0 != g_FindFirst )
@@ -8175,7 +8175,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 }
                 else
                     tracer.Trace( "WARNING: find first file failed, error %d = %s\n", errno, strerror( errno ) );
-#endif //_MSC_VER
+#endif //_WIN32
             }
             else
                 tracer.Trace( "ERROR: can't parse filename for search for first\n" );
@@ -8193,7 +8193,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
             if ( ok )
             {
                 tracer.Trace( "  searchinf for next match of '%s'\n", acFilename );
-#ifdef _MSC_VER
+#ifdef _WIN32
                 if ( INVALID_HANDLE_VALUE != g_hFindFirst )
                 {
                     BOOL found = FALSE;
@@ -8225,7 +8225,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 }
                 else
                     tracer.Trace( "ERROR: search for next without a prior successful search for first\n" );
-#else //_MSC_VER
+#else //_WIN32
                 if ( 0 != g_FindFirst )
                 {
                     LINUX_FIND_DATA fd = {0};
@@ -8243,7 +8243,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 }
                 else
                     tracer.Trace( "ERROR: search for next without a prior successful search for first\n" );
-#endif //_MSC_VER
+#endif //_WIN32
             }
             else
                 tracer.Trace( "ERROR: can't parse filename for search for first\n" );
