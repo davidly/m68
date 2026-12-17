@@ -6130,6 +6130,10 @@ building tcpmfile
 elfto68k successfully created TCPMFILE.68K
 running tcpmfile
 tcpmfile completed with great success
+building tbdos
+elfto68k successfully created TBDOS.68K
+running tbdos
+tbdos completed with great success
 building na
 elfto68k successfully created NA.68K
 building ba

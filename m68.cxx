@@ -7436,6 +7436,7 @@ bool ValidCPMFilename( char * pc )
 #else //_WIN2
     #include <dirent.h>
     static DIR * g_FindFirst = 0;
+    static char g_acFindFirstFcbPattern[ CPM_FILENAME_LEN ]; // bdos 17 saves it; bdos 18 has no FCB argument
 
     void CloseFindFirst()
     {
@@ -7974,6 +7975,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 send_character( ch );
             }
             fflush( stdout );
+            ACCESS_REG( REG_RESULT ) = 0;
             break;
         }
         case 10: // read console buffer. aka buffered console input. DE: buffer address. buffer:
@@ -7982,6 +7984,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
             //   in_len out_len   char1   char2 ...
 
             char * pbuf = (char *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
+            ACCESS_REG( REG_RESULT ) = 0;
             pbuf[ 1 ] = 0;
             uint16_t in_len = *pbuf;
 
@@ -8175,6 +8178,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 }
 #else //_WIN32
                 LINUX_FIND_DATA fd = {0};
+                strcpy( g_acFindFirstFcbPattern, acFilename );
                 g_FindFirst = FindFirstFileLinux( acFilename, fd );
                 if ( 0 != g_FindFirst )
                 {
@@ -8191,16 +8195,12 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         }
         case 18: // search for next.
         {
-            // Use the FCB and write directory entries to the DMA address, then point to
-            // which of those entries is the actual one (0-3) or 0xff for not found in result.
+            // Write the next directory entry matching the pattern from search for first (17) to the
+            // DMA address, then return which of those entries is the actual one (0-3) or 0xff for not found.
+            // Per the CP/M-68K Programmer's Guide this function takes no FCB; D1 is ignored.
 
-            FCBCPM68K * pfcb = (FCBCPM68K *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
-            pfcb->Trace();
             ACCESS_REG( REG_RESULT ) = 255;
-            bool ok = parse_FCB_Filename( pfcb, acFilename );
-            if ( ok )
             {
-                tracer.Trace( "  searchinf for next match of '%s'\n", acFilename );
 #ifdef _WIN32
                 if ( INVALID_HANDLE_VALUE != g_hFindFirst )
                 {
@@ -8237,7 +8237,8 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 if ( 0 != g_FindFirst )
                 {
                     LINUX_FIND_DATA fd = {0};
-                    bool found = FindNextFileLinux( acFilename, g_FindFirst, fd );
+                    tracer.Trace( "  searching for next match of '%s'\n", g_acFindFirstFcbPattern );
+                    bool found = FindNextFileLinux( g_acFindFirstFcbPattern, g_FindFirst, fd );
                     if ( found )
                     {
                         ParseFoundFile( fd.cFileName );
@@ -8253,8 +8254,6 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                     tracer.Trace( "ERROR: search for next without a prior successful search for first\n" );
 #endif //_WIN32
             }
-            else
-                tracer.Trace( "ERROR: can't parse filename for search for first\n" );
             break;
         }
         case 19: // delete file. return 255 if file not found and 0..3 directory code otherwise
@@ -8361,18 +8360,27 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                     uint16_t dmaOffset = (uint16_t) ( g_DMA - memory.data() );
                     tracer.Trace( "  writing at offset %#x = %u, file size is %#x = %u, dma %#x = %u\n",
                                   curr, curr, file_size, file_size, dmaOffset, dmaOffset );
-                    fseek( fp, curr, SEEK_SET );
 
-                    tracer.TraceBinaryData( g_DMA, 128, 2 );
-                    size_t numwritten = fwrite( g_DMA, 128, 1, fp );
-                    if ( numwritten > 0 )
-                    {
-                        ACCESS_REG( REG_RESULT ) = 0;
-                        pfcb->UpdateSequentialOffset( curr + 128 );
-                        pfcb->SetRecordCount( fp ); // Whitesmith C v2.1's A80.COM assembler requires this
-                    }
+                    // errors are 1 (no directory space) or 2 (no data block). The host has no directory
+                    // limit, so both a failed write and a record past the 32 MB maximum are reported as 2.
+
+                    ACCESS_REG( REG_RESULT ) = 2;
+                    if ( ( curr / 128 ) > CPM68K_MAX_RECORD )
+                        tracer.Trace( "ERROR: sequential write past the maximum file size\n" );
                     else
-                        tracer.Trace( "ERROR: fwrite returned %zd, errno %d = %s\n", numwritten, errno, strerror( errno ) );
+                    {
+                        fseek( fp, curr, SEEK_SET );
+                        tracer.TraceBinaryData( g_DMA, 128, 2 );
+                        size_t numwritten = fwrite( g_DMA, 128, 1, fp );
+                        if ( numwritten > 0 )
+                        {
+                            ACCESS_REG( REG_RESULT ) = 0;
+                            pfcb->UpdateSequentialOffset( curr + 128 );
+                            pfcb->SetRecordCount( fp ); // Whitesmith C v2.1's A80.COM assembler requires this
+                        }
+                        else
+                            tracer.Trace( "ERROR: fwrite returned %zd, errno %d = %s\n", numwritten, errno, strerror( errno ) );
+                    }
                 }
                 else
                     tracer.Trace( "ERROR: can't write to a file that's not open\n" );
@@ -8452,8 +8460,17 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         }
         case 26: // set the dma address (128 byte buffer for doing I/O)
         {
-            tracer.Trace( "  updating DMA address; D %u = %#x\n", ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG0 ) );
-            g_DMA = memory.data() + ACCESS_REG( REG_ARG0 );
+            uint32_t dma = ACCESS_REG( REG_ARG0 );
+            tracer.Trace( "  updating DMA address; D %u = %#x\n", dma, dma );
+
+            // later reads and writes use all 128 bytes, so the whole buffer must be in guest memory.
+            // The BDOS has no error code for this, and continuing would corrupt host memory.
+
+            if ( (uint64_t) dma + 128 > memory.size() )
+                emulator_hard_termination( cpu, "set dma address: buffer is outside of memory:", dma );
+
+            g_DMA = memory.data() + dma;
+            ACCESS_REG( REG_RESULT ) = 0;
             break;
         }
         case 29: // get read-only vector: return bitmap of read-only drives
@@ -8616,21 +8633,37 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         }
         case 47: // chain to program
         {
-            tracer.Trace( "chain to len %u command '%s'\n", * g_DMA, g_DMA + 1 );
-            char * pcmdline = (char *) ( g_DMA + 1 );
-            char * ptail = strchr( pcmdline, ' ' );
+            // the DMA buffer holds a count byte N (at most 126), N command characters, and a null.
+            // Copy at most N characters (stopping early at a null) so a bad count can't overflow.
+            // Older callers that leave N as 0 and rely on the null alone still work.
+
+            char acCmd[ 128 ];
+            size_t cmdlen = ( 0 == g_DMA[ 0 ] ) ? 126 : get_min( (size_t) g_DMA[ 0 ], (size_t) 126 );
+            size_t i;
+            for ( i = 0; i < cmdlen && 0 != g_DMA[ 1 + i ]; i++ )
+                acCmd[ i ] = (char) g_DMA[ 1 + i ];
+            acCmd[ i ] = 0;
+            tracer.Trace( "chain to len %u command '%s'\n", g_DMA[ 0 ], acCmd );
+
+            char * ptail = strchr( acCmd, ' ' );
             if ( ptail )
             {
                 *ptail = 0;
                 ptail++;
             }
             else
-                ptail = pcmdline + strlen( pcmdline );
+                ptail = acCmd + strlen( acCmd );
 
             char acApp[ CPM_FILENAME_LEN ];
-            strcpy( acApp, pcmdline );
             char acAppArgs[ 128 ];
-            strcpy( acAppArgs, ptail );
+            if ( strlen( acCmd ) >= sizeof( acApp ) )
+            {
+                ACCESS_REG( REG_RESULT ) = 0xff;
+                tracer.Trace( "ERROR: chained app name '%s' is too long\n", acCmd );
+                break;
+            }
+            strcpy( acApp, acCmd );
+            strcpy( acAppArgs, ptail ); // ptail is within acCmd, which is no longer than acAppArgs
 
             if ( load_cpm68k( acApp, acAppArgs ) )
             {
@@ -8648,6 +8681,27 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         {
             fflush( 0 );
             ACCESS_REG( REG_RESULT ) = 0;
+            break;
+        }
+        case 50: // direct bios call. D1 points to a BIOS parameter block: word function, long P1, long P2
+        {
+            uint32_t bpb = ACCESS_REG( REG_ARG0 );
+            uint16_t biosfn = cpu.getui16( bpb );
+            uint32_t p1 = cpu.getui32( bpb + 2 );
+            uint32_t p2 = cpu.getui32( bpb + 6 );
+            tracer.Trace( "  direct bios call function %u, p1 %#x, p2 %#x\n", biosfn, p1, p2 );
+
+            // invoke the BIOS as trap 3 would see it: function in D0, parameters in D1 and D2.
+            // The BIOS return value stays in D0.L; D1 and D2 are restored for the caller.
+
+            REG_TYPE save_arg0 = ACCESS_REG( REG_ARG0 );
+            REG_TYPE save_arg1 = ACCESS_REG( REG_ARG1 );
+            ACCESS_REG( REG_SYSCALL ) = biosfn;
+            ACCESS_REG( REG_ARG0 ) = p1;
+            ACCESS_REG( REG_ARG1 ) = p2;
+            emulator_invoke_68k_trap3( cpu );
+            ACCESS_REG( REG_ARG0 ) = save_arg0;
+            ACCESS_REG( REG_ARG1 ) = save_arg1;
             break;
         }
         case 59: // program load (used by ddt). returns 0 = success, 1 = insufficient RAM, 2 = read error, 3 = bad relocation bits
@@ -8683,6 +8737,9 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
             }
             else
                 tracer.Trace( "ERROR: program load can't parse filename\n" );
+
+            if ( 0 != ACCESS_REG( REG_RESULT ) )
+                plpb->swap_endianness(); // restore the caller's block to big-endian; success already did this
             break;
         }
         case 61: // set exception vector. returns 0 on success, 0xff on failure
@@ -8692,9 +8749,15 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
             pepb->swap_endianness();
             pepb->trace();
 
-            if ( pepb->vector >= 64 )
+            // valid vectors per Table 4-21 of the CP/M-68K Programmer's Guide: 2-11 (bus error through
+            // line 1111), 32-33 (traps 0-1, for RSXs) and 36-39 (traps 4-7). Traps 2 and 3 are the BDOS and BIOS.
+
+            uint16_t v = pepb->vector;
+            bool valid = ( v >= 2 && v <= 11 ) || ( 32 == v ) || ( 33 == v ) || ( v >= 36 && v <= 39 );
+            if ( !valid )
             {
                 tracer.Trace( "ERROR: invalid vector number %u\n", pepb->vector );
+                pepb->swap_endianness(); // restore the caller's block to big-endian
                 ACCESS_REG( REG_RESULT ) = 0xff;
                 break;
             }
