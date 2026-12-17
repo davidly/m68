@@ -17,7 +17,7 @@ if "%1" == "sparcos" (
   set _M68runcmd=..\..\sparcos\sparcos -h:80 ..\..\sparcos\bin\m68-sparc.elf
 )
 
-set _clist=e sieve ttt tm fileops tpi t_setjmp tmuldiv
+set _clist=e sieve ttt tm fileops tpi t_setjmp tmuldiv test
 
 ( for %%a in (%_clist%) do (
     echo building %%a

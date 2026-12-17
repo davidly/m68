@@ -8683,6 +8683,7 @@ building fileops
 building tpi
 building t_setjmp
 building tmuldiv
+building test
 building ttt68u
 building tchk
 building tmovep
@@ -8888,6 +8889,17 @@ running TMOVEP
 i t z y I U 
 values: 69747A79, 4955
 tmovep completed with great success
+running TEST
+Beginning 68000 C Compiler Test
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+100=100 $64=64 1024=1024 02000=2000 31234l=31234 string 1=string 1 Z=Z
+0xa9b7c3=A9B7C3 0XF1E4=F1E4
+23 = 23 99 = 99 0x111111 = 111111
+Far Freaking Out!!!!
 compiler test svspas
 building e
 MC68000 Pascal Compiler  V2.1                  27-Feb-84

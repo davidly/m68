@@ -96,7 +96,7 @@ cpm folder:
    * e68.s and sieve68.s: 68000 assembly versions of these benchmarks
    * tchk.s: validates the chk instruction since I can't get the compilers to generate code using it
    * dump.c, find.c, reloc.c (with cout.h and machine.h): Digital Research utilities from the CP/M-68K v1.2 sources, built and run by the regression tests
-   * test.c, test2.c, prtftest.c, stjptst.c, streamio.c (with test.h and bugdefs.h): Digital Research's compiler and C runtime tests, also run by the regression tests. test.c reports "error 208" because this folder's v1.3 CLIB gives the ldiv remainder the dividend's sign; the v1.2 CLIB doesn't.
+   * test.c, test2.c, prtftest.c, stjptst.c, streamio.c (with test.h and bugdefs.h): Digital Research's compiler and C runtime tests, also run by the regression tests. test.c reports "error 208" because this folder's v1.3 CLIB gives the ldiv remainder the dividend's sign; the v1.2 CLIB doesn't, and test.c passes cleanly in the cpmcv12 folder.
    * pip.sa, pipsub.sa, stat.sa, statsub.sa, eds.sa, edl.sa, ut68k.sa and the *build.doc files: PL/M sources for PIP, STAT, and ED, for reference only since there is no PL/M compiler here. copy.c (a disk copier) is also source only.
    * m.bat/m.sh: builds C apps
    * ma.bat/ma.sh: builds .s assembly apps that link with the C runtime
@@ -108,6 +108,7 @@ cpmcv11 and cpmcv12 folders:
 
    * older versions of the C compiler. v11 can't build and/or run some of the tests. The C runtime has a stack corruption when using printf.
    * these compilers generate slower code than the one in the cpm folder. None of the compilers work with floating point.
+   * cpmcv12 also builds and runs test.c, Digital Research's compiler test from the v1.2 sources, which passes with the v1.2 CLIB.
 
 mtpascal folder:
 
