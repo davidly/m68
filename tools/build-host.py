@@ -153,6 +153,11 @@ def compile_softfloat(compiler, kind, flags, work, env):
             cwd=work, env=env)
         return [str(library)]
 
+    # MinGW g++ can compile later .c files in a response file as C++ despite -x c.
+    # Use the matching C driver for SoftFloat and keep the C++ driver for linking.
+    if kind == 'mingw' and Path(compiler).stem.lower().endswith('g++'):
+        driver = Path(compiler)
+        compiler = str(driver.with_name(driver.stem[:-3] + 'gcc' + driver.suffix))
     run([compiler, '-x', 'c', '-c', '-O2', '-w', *('-D' + define for define in defines),
          *('-I' + str(directory.resolve()) for directory in includes), '@sources.rsp'], cwd=work, env=env)
     object_list = work / 'objects.rsp'

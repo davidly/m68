@@ -209,6 +209,19 @@ class BuildCommandTests(unittest.TestCase):
         with patch.object(self.builder.shutil, 'which', side_effect=AssertionError('override must win')):
             self.assertEqual(self.builder.posix_compiler({'CXX':'custom compiler'}), 'custom compiler')
 
+    def test_mingw_softfloat_uses_matching_c_driver(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(self.builder, 'run') as run, \
+                patch.object(self.builder, 'SOFTFLOAT', Path(temp)):
+            source = Path(temp) / 'source'
+            source.mkdir()
+            (source / 'f128_add.c').touch()
+            for prefix in ('', 'x86_64-w64-mingw32-'):
+                driver = Path(temp) / (prefix + 'g++.exe')
+                self.builder.compile_softfloat(str(driver), 'mingw', [], Path(temp), {})
+                args = run.call_args.args[0]
+                self.assertEqual(args[0], str(Path(temp) / (prefix + 'gcc.exe')))
+                self.assertIn('@sources.rsp', args)
+
     def test_windows_clang_and_mingw_release_flags(self):
         for kind, libraries in (('clang-msvc', ['-luser32.lib']), ('mingw', ['-static', '-luser32'])):
             with self.subTest(kind=kind):
