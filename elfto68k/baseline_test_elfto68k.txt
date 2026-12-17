@@ -6126,6 +6126,10 @@ tcsetattr
 TIOCGWINSZ 0x5413
 c_cc elements: 0x20
 termiosf completed with great success
+building tcpmfile
+elfto68k successfully created TCPMFILE.68K
+running tcpmfile
+tcpmfile completed with great success
 building na
 elfto68k successfully created NA.68K
 building ba

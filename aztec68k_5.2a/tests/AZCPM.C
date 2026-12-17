@@ -54,6 +54,10 @@ struct FCBCPM68K
     uint8_t r2;
 };
 
+/* CP/M-68K random record numbers run from 0 to 0x3ffff, so a file holds at most 32 megabytes. */
+#define MAX_RECORD 0x3ffffL
+#define MAX_FILE_SIZE ( ( MAX_RECORD + 1 ) * 128 )
+
 static struct FCBCPM68K g_afcb[ 20 ];
 static uint32_t g_aoffsets[ 20 ];
 static bool g_aappend[ 20 ]; /* true if the file was opened with O_APPEND */
@@ -292,9 +296,26 @@ int _close( int fd )
     return close( fd );
 } /*_close*/
 
+static long file_size( struct FCBCPM68K * pfcb )
+{
+    long pos, size, result;
+
+    pos = GetRandomIOOffset( pfcb ); /* bdos 35 destroys the current offset, so save it */
+    result = bdos_cpm( (long) 35, (long) pfcb ); /* get file size */
+    if ( 0 != result )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    size = GetRandomIOOffset( pfcb ) * 128; /* 128 byte granularity on file size in CP/M */
+    SetRandomIOOffset( pfcb, pos ); /* restore the position */
+    return size;
+} /*file_size*/
+
 long lseek( int fd, long offset, int whence )
 {
-    long result;
+    long position;
     struct FCBCPM68K * pfcb;
 
     if ( fd < 3 || fd >= _countof( g_afcb ) )
@@ -311,20 +332,14 @@ long lseek( int fd, long offset, int whence )
     pfcb = & g_afcb[ fd ];
 
     if ( SEEK_SET == whence )
-        g_aoffsets[ fd ] = offset;
+        position = 0;
     else if ( SEEK_CUR == whence )
-        g_aoffsets[ fd ] += offset;
+        position = g_aoffsets[ fd ];
     else if ( SEEK_END == whence )
     {
-        result = bdos_cpm( (long) 35, (long) pfcb ); /* compute file size */
-        if ( 0 != result )
-        {
-            errno = EINVAL;
+        position = file_size( pfcb );
+        if ( position < 0 )
             return -1;
-        }
-
-        result = GetRandomIOOffset( pfcb ) * 128;
-        g_aoffsets[ fd ] = result + offset;
     }
     else
     {
@@ -332,6 +347,19 @@ long lseek( int fd, long offset, int whence )
         return -1;
     }
 
+    /*
+       A position must be in the range a CP/M-68K file can have. Rejecting it here, rather than
+       wrapping it, keeps later reads and writes from landing on some other record.
+    */
+
+    position += offset;
+    if ( position < 0 || position > MAX_FILE_SIZE )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    g_aoffsets[ fd ] = position;
     return g_aoffsets[ fd ];
 } /*lseek*/
 
@@ -368,22 +396,6 @@ int _unlink( const char * pathname )
     return unlink( pathname );
 } /*_unlink*/
 
-static long file_size( struct FCBCPM68K * pfcb )
-{
-    long pos, size, result;
-
-    pos = GetRandomIOOffset( pfcb ); /* bdos 35 destroys the current offset, so save it */
-    result = bdos_cpm( (long) 35, (long) pfcb ); /* get file size */
-    if ( 0 != result )
-    {
-        errno = EINVAL;
-        return -1;
-    }
-
-    size = GetRandomIOOffset( pfcb ) * 128; /* 128 byte granularity on file size in CP/M */
-    SetRandomIOOffset( pfcb, pos ); /* restore the position */
-    return size;
-} /*file_size*/
 
 static bool random_read_past_eof( long result ) /* unwritten data / unwritten extent */
 {
@@ -422,7 +434,7 @@ size_t write( int fd, void * buffer, size_t count )
     int i, result;
     struct FCBCPM68K * pfcb;
     uint8_t * pdma, * buf;
-    int remaining, to_copy, remainder;
+    int remaining, to_copy, remainder, error;
     long record;
 
     if ( 0 == count )
@@ -474,63 +486,49 @@ size_t write( int fd, void * buffer, size_t count )
         while ( 0 != remaining )
         {
             record = g_aoffsets[ fd ] / 128;
+            if ( record > MAX_RECORD )
+            {
+                error = ENOSPC; /* this errno.h has no EFBIG */
+                goto failed;
+            }
             SetRandomIOOffset( pfcb, (uint32_t) record );
             remainder = (int) ( g_aoffsets[ fd ] % 128 );
+            to_copy = get_min( 128 - remainder, remaining );
 
-            if ( ( 0 != remainder ) || ( remaining < 128 ) ) /* read, update, then write a 128 byte record */
+            if ( to_copy < 128 ) /* read, update, then write a 128 byte record */
             {
                 long rr;
-                rr = bdos_cpm( (uint32_t) 33, (long) pfcb ); /* random read of record to be updated */
+                rr = bdos_cpm( (long) 33, (long) pfcb ); /* random read of record to be updated */
                 if ( random_read_past_eof( rr ) )
                     memset( pdma, 0x1a, 128 ); /* new record: pad with ^Z rather than whatever was in the DMA buffer */
                 else if ( 0 != rr )
                 {
-                    errno = EIO;
-                    return -1;
+                    error = EIO;
+                    goto failed;
                 }
-
-                to_copy = 0;
-                if ( 0 != remainder )
-                {
-                    to_copy = get_min( 128 - remainder, remaining );
-                    memcpy( pdma + remainder, buf, to_copy );
-                    buf += to_copy;
-                    remaining -= to_copy;
-                }
-                else
-                {
-                    to_copy = remaining;
-                    memcpy( pdma, buf, to_copy );
-                    buf += to_copy;
-                    remaining = 0;
-                }
-
-                result = bdos_cpm( (uint32_t) 34, (long) pfcb ); /* random write */
-                if ( 0 != result )
-                {
-                    errno = EINVAL;
-                    return -1;
-                }
-
-                g_aoffsets[ fd ] += to_copy;
             }
-            else /* write a 128 byte record */
+
+            memcpy( pdma + remainder, buf, to_copy );
+            result = bdos_cpm( (long) 34, (long) pfcb ); /* random write */
+            if ( 0 != result )
             {
-                memcpy( pdma, buf, 128 );
-                buf += 128;
-                result = bdos_cpm( (uint32_t) 34, (long) pfcb ); /* random write */
-                if ( 0 != result )
-                {
-                    errno = EINVAL;
-                    return -1;
-                }
-                g_aoffsets[ fd ] += 128;
-                remaining -= 128;
+                error = ( 2 == result || 5 == result || 6 == result ) ? ENOSPC : EIO; /* disk, directory or file full */
+                goto failed;
             }
+
+            buf += to_copy;
+            g_aoffsets[ fd ] += to_copy;
+            remaining -= to_copy;
         }
     }
 
     return count;
+
+failed: /* report the bytes that were written before a failure, or -1 if there were none */
+    if ( remaining != count )
+        return count - remaining;
+    errno = error;
+    return -1;
 } /*write*/
 
 size_t _write( int fd, void * buffer, size_t count )

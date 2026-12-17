@@ -17,7 +17,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parent
 APPS = '''hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao
 tcmp ttypes tarray trw trw2 terrno mm_old fileops tpi t_setjmp td tf tap tphi
-mm ts glob nantst pis tfo nqueens nq1d fopentst lenum tex trename termiosf'''.split()
+mm ts glob nantst pis tfo nqueens nq1d fopentst lenum tex trename termiosf tcpmfile'''.split()
 
 # These take the longest to compile, so run them last. The transcript has them in the order above.
 RUN_LAST = ['ttypes']

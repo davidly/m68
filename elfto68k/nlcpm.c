@@ -320,6 +320,10 @@ uint32_t file_size( FCBCPM68K & fcb )
 
 static bool random_read_past_eof( int result ) { return 1 == result || 4 == result; } // unwritten data / unwritten extent
 
+// CP/M-68K random record numbers run from 0 to 0x3ffff, so a file holds at most 32 megabytes.
+static const uint32_t max_record = 0x3ffff;
+static const uint32_t max_file_size = ( max_record + 1 ) * 128;
+
 uint32_t append_offset( FCBCPM68K & fcb )
 {
     // CP/M only knows sizes in whole 128-byte records. By convention text ends at the first ^Z
@@ -472,22 +476,18 @@ extern "C" off_t lseek( int fd, off_t offset, int whence )
     }
 
     FCBCPM68K & fcb = g_afcb[ fd ];
+    int64_t base;
 
     if ( SEEK_SET == whence )
-        g_aoffsets[ fd ] = offset;
+        base = 0;
     else if ( SEEK_CUR == whence )
-        g_aoffsets[ fd ] += offset;
+        base = g_aoffsets[ fd ];
     else if ( SEEK_END == whence )
     {
-        long result = bdos_cpm( 35, (long) & fcb );
-        if ( 0 != result )
-        {
-            errno = EINVAL;
+        uint32_t size = file_size( fcb );
+        if ( (uint32_t) -1 == size )
             return -1;
-        }
-
-        uint32_t file_len = fcb.GetRandomIOOffset() * 128;
-        g_aoffsets[ fd ] = file_len + offset;
+        base = size;
     }
     else
     {
@@ -495,6 +495,16 @@ extern "C" off_t lseek( int fd, off_t offset, int whence )
         return -1;
     }
 
+    // A position must be in the range a CP/M-68K file can have. Rejecting it here, rather than
+    // wrapping it, keeps later reads and writes from landing on some other record.
+    int64_t position = base + offset;
+    if ( position < 0 || position > max_file_size )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    g_aoffsets[ fd ] = (uint32_t) position;
     return g_aoffsets[ fd ];
 } //lseek
 
@@ -535,6 +545,15 @@ extern "C" _READ_WRITE_RETURN_TYPE write( int fd, const void * buffer, size_t co
 
         uint32_t remaining = count;
 
+        // Report the bytes that were written before a failure, or -1 if there were none.
+        auto failed = [ & ]( int error ) -> _READ_WRITE_RETURN_TYPE
+        {
+            if ( remaining != count )
+                return count - remaining;
+            errno = error;
+            return -1;
+        };
+
         if ( g_aappend[ fd ] ) // O_APPEND: every write goes to the current end of file
         {
             uint32_t end = append_offset( fcb );
@@ -546,58 +565,29 @@ extern "C" _READ_WRITE_RETURN_TYPE write( int fd, const void * buffer, size_t co
         while ( 0 != remaining )
         {
             uint32_t record = g_aoffsets[ fd ] / 128;
+            if ( record > max_record )
+                return failed( EFBIG );
             fcb.SetRandomIOOffset( record );
             uint32_t remainder = g_aoffsets[ fd ] % 128;
+            uint32_t to_copy = get_min( 128 - remainder, remaining );
 
-            if ( ( 0 != remainder ) || ( remaining < 128 ) ) // read, update, then write a 128 byte record
+            if ( to_copy < 128 ) // read, update, then write a 128 byte record
             {
                 int result = bdos_cpm( 33, (long) & fcb ); // random read of record to be updated
                 if ( random_read_past_eof( result ) )
                     memset( pdma, 0x1a, 128 ); // new record: pad with ^Z rather than whatever was in the DMA buffer
                 else if ( 0 != result )
-                {
-                    errno = EIO;
-                    return -1;
-                }
-
-                uint32_t to_copy = 0;
-                if ( 0 != remainder )
-                {
-                    to_copy = get_min( 128 - remainder, remaining );
-                    memcpy( pdma + remainder, buf, to_copy );
-                    buf += to_copy;
-                    remaining -= to_copy;
-                }
-                else
-                {
-                    to_copy = remaining;
-                    memcpy( pdma, buf, to_copy );
-                    buf += to_copy;
-                    remaining = 0;
-                }
-
-                result = bdos_cpm( 34, (long) & fcb ); // random write
-                if ( 0 != result )
-                {
-                    errno = EINVAL;
-                    return -1;
-                }
-
-                g_aoffsets[ fd ] += to_copy;
+                    return failed( EIO );
             }
-            else // write a 128 byte record
-            {
-                memcpy( pdma, buf, 128 );
-                buf += 128;
-                int result = bdos_cpm( 34, (long) & fcb ); // random write
-                if ( 0 != result )
-                {
-                    errno = EINVAL;
-                    return -1;
-                }
-                g_aoffsets[ fd ] += 128;
-                remaining -= 128;
-            }
+
+            memcpy( pdma + remainder, buf, to_copy );
+            int result = bdos_cpm( 34, (long) & fcb ); // random write
+            if ( 0 != result )
+                return failed( 6 == result ? EFBIG : ( 2 == result || 5 == result ) ? ENOSPC : EIO );
+
+            buf += to_copy;
+            g_aoffsets[ fd ] += to_copy;
+            remaining -= to_copy;
         }
     }
 
@@ -638,60 +628,28 @@ extern "C" _READ_WRITE_RETURN_TYPE read( int fd, void * buffer, size_t count )
         uint8_t * buf = (uint8_t *) buffer;
         remaining = count;
 
-        while ( 0 != remaining )
+        // Stops at the end of the file, including after an lseek beyond it.
+        while ( 0 != remaining && g_aoffsets[ fd ] < size )
         {
-            if ( g_aoffsets[ fd ] >= size ) // at or past the end, including after an lseek beyond it
-                break;
-
-            uint32_t record = g_aoffsets[ fd ] / 128;
-            fcb.SetRandomIOOffset( record );
-
+            fcb.SetRandomIOOffset( g_aoffsets[ fd ] / 128 );
             uint32_t remainder = g_aoffsets[ fd ] % 128;
+            uint32_t to_copy = get_min( get_min( 128 - remainder, remaining ), size - g_aoffsets[ fd ] );
 
-            if ( ( 0 != remainder ) || ( remaining < 128 ) )
+            int result = bdos_cpm( 33, (long) & fcb ); // random read of record
+            if ( random_read_past_eof( result ) ) // no data in this record; don't return the DMA buffer's contents
+                break;
+            if ( 0 != result )
             {
-                int result = bdos_cpm( 33, (long) & fcb ); // random read of record
-                if ( random_read_past_eof( result ) )
+                if ( remaining != count )
                     break;
-                if ( 0 != result )
-                {
-                    errno = EIO;
-                    return -1;
-                }
-
-                uint32_t to_copy = 0;
-                if ( 0 != remainder )
-                {
-                    to_copy = get_min( 128 - remainder, remaining );
-                    memcpy( buf, pdma + remainder, to_copy );
-                    buf += to_copy;
-                    remaining -= to_copy;
-                }
-                else
-                {
-                    to_copy = remaining;
-                    memcpy( buf, pdma, to_copy );
-                    buf += to_copy;
-                    remaining = 0;
-                }
-
-                g_aoffsets[ fd ] += to_copy;
+                errno = EIO;
+                return -1;
             }
-            else // read a 128 byte record
-            {
-                int result = bdos_cpm( 33, (long) & fcb ); // random read
-                if ( random_read_past_eof( result ) ) // no data in this record; don't return the DMA buffer's contents
-                    break;
-                if ( 0 != result )
-                {
-                    errno = EIO;
-                    return -1;
-                }
-                memcpy( buf, pdma, 128 );
-                buf += 128;
-                g_aoffsets[ fd ] += 128;
-                remaining -= 128;
-            }
+
+            memcpy( buf, pdma + remainder, to_copy );
+            buf += to_copy;
+            g_aoffsets[ fd ] += to_copy;
+            remaining -= to_copy;
         }
     }
 
@@ -772,19 +730,13 @@ extern "C" int fstat( int fd, struct stat * statbuf )
     FCBCPM68K & fcb = g_afcb[ fd ];
     memset( statbuf, 0, sizeof( struct stat ) );
 
-    uint32_t pos = fcb.GetRandomIOOffset(); // save the current position because computing file size overwrites it
-    long result = bdos_cpm( 35, (long) & fcb ); // compute file size
-    if ( 0 != result )
-    {
-        errno = EINVAL;
+    uint32_t size = file_size( fcb ); // only 128-byte granularity
+    if ( (uint32_t) -1 == size )
         return -1;
-    }
 
-    statbuf->st_size = fcb.GetRandomIOOffset() * 128; // only 128-byte granularity
+    statbuf->st_size = size;
     statbuf->st_mode = S_IFREG | 0x1ff; // regular file. full permissions
     statbuf->st_blksize = 128;
-
-    fcb.SetRandomIOOffset( pos ); // restore the original position
     return 0;
 } //fstat
 

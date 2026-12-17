@@ -10,20 +10,20 @@ symto68k.cxx
 test SIEVE 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001a84  Data: 00026c  Udata: 0024d0  Total: 0041c0
+Base: 000000   Code: 001a28  Data: 00026c  Udata: 0024d0  Total: 004164
 57 symbols successfully copied
 1899 primes.
 test E 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001a98  Data: 00026c  Udata: 0004d0  Total: 0021d4
+Base: 000000   Code: 001a3c  Data: 00026c  Udata: 0004d0  Total: 002178
 56 symbols successfully copied
 271828182845904523536028747135266249775724709369995957496696762772407663035354759457138217852516642742746639193200305992181741359662904357290033429526059563073813232862794349076323382988075319
 done
 test TTT 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002442  Data: 0002c6  Udata: 0004e6  Total: 002bee
+Base: 000000   Code: 0023e6  Data: 0002c6  Udata: 0004e6  Total: 002b92
 78 symbols successfully copied
 move count:      64930
 iteration count: 10
@@ -31,38 +31,38 @@ method:          function pointers
 test TM 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001eec  Data: 00026e  Udata: 0004d0  Total: 00262a
+Base: 000000   Code: 001e90  Data: 00026e  Udata: 0004d0  Total: 0025ce
 59 symbols successfully copied
 success
 test TARGS 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001aaa  Data: 00026c  Udata: 0004d0  Total: 0021e6
+Base: 000000   Code: 001a4e  Data: 00026c  Udata: 0004d0  Total: 00218a
 56 symbols successfully copied
-argc: 1, argv 9e16, penv 0
+argc: 1, argv 9dba, penv 0
 argv[ 0 ]: 'cpmapp'
 test HI 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 00165c  Data: 0001d8  Udata: 0004d0  Total: 001d04
+Base: 000000   Code: 001600  Data: 0001d8  Udata: 0004d0  Total: 001ca8
 54 symbols successfully copied
 hi
 test TPI 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001b8a  Data: 00026c  Udata: 000ca4  Total: 002a9a
+Base: 000000   Code: 001b2e  Data: 00026c  Udata: 000ca4  Total: 002a3e
 57 symbols successfully copied
 314159265358979323846264338327950288419716939937510582097494459230781640628620899862803482534211706798214808651328230664709384460955058223172535
 test MM 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001cbc  Data: 00026c  Udata: 0017ae  Total: 0036d6
+Base: 000000   Code: 001c60  Data: 00026c  Udata: 0017ae  Total: 00367a
 69 symbols successfully copied
 summ is: 465880
 test NQ1D 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001bda  Data: 000270  Udata: 0004e0  Total: 00232a
+Base: 000000   Code: 001b7e  Data: 000270  Udata: 0004e0  Total: 0022ce
 61 symbols successfully copied
   size    solutions
      1            1
@@ -76,7 +76,7 @@ Base: 000000   Code: 001bda  Data: 000270  Udata: 0004e0  Total: 00232a
 test PRIMES 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001ba6  Data: 00026c  Udata: 0004d0  Total: 0022e2
+Base: 000000   Code: 001b4a  Data: 00026c  Udata: 0004d0  Total: 002286
 59 symbols successfully copied
 10007
 10009
@@ -91,7 +91,7 @@ Base: 000000   Code: 001ba6  Data: 00026c  Udata: 0004d0  Total: 0022e2
 test NQUEENS 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001c0c  Data: 0002b0  Udata: 0004d0  Total: 00238c
+Base: 000000   Code: 001bb0  Data: 0002b0  Udata: 0004d0  Total: 002330
 61 symbols successfully copied
   size    solutions
      1            1
@@ -105,7 +105,7 @@ Base: 000000   Code: 001c0c  Data: 0002b0  Udata: 0004d0  Total: 00238c
 test T_SETJMP 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001aa6  Data: 00026c  Udata: 0004fc  Total: 00220e
+Base: 000000   Code: 001a4a  Data: 00026c  Udata: 0004fc  Total: 0021b2
 60 symbols successfully copied
 second
 back in main
@@ -113,7 +113,7 @@ falling out of main
 test FOPENTST 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002042  Data: 0002a2  Udata: 0004d4  Total: 0027b8
+Base: 000000   Code: 001fe6  Data: 0002a2  Udata: 0004d4  Total: 00275c
 62 symbols successfully copied
 O_CREAT: 100
 O_TRUNC: 200
@@ -122,7 +122,7 @@ O_WRONLY: 1
 O_RDWR: 2
 O_APPEND: 800
 O_EXCL: 400
-fp from fopen: 41432
+fp from fopen: 41340
 len in pfl: 128
 length of file before initial close: 128
 len in pfl: 0
@@ -130,13 +130,13 @@ exiting fopentst with great success
 test TRW 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002268  Data: 00026c  Udata: 000510  Total: 0029e4
+Base: 000000   Code: 00220c  Data: 00026c  Udata: 000510  Total: 002988
 57 symbols successfully copied
 trw completed with great success
 test TRW2 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 0021e0  Data: 000284  Udata: 000cd0  Total: 003134
+Base: 000000   Code: 002184  Data: 000284  Udata: 000cd0  Total: 0030d8
 58 symbols successfully copied
 pass 0 with element count 1
 pass 1 with element count 7
@@ -154,9 +154,9 @@ trw2 completed with great success
 test FILEOPS 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002460  Data: 0002a2  Udata: 000750  Total: 002e52
+Base: 000000   Code: 002404  Data: 0002a2  Udata: 000750  Total: 002df6
 67 symbols successfully copied
-fp: a5f6
+fp: a59a
 current offset: 0
 result of fseek: 0
 file length from ftell: 0
@@ -169,7 +169,7 @@ file length from ftell: 8320
 8192 + 128 = 8320 file length from portable_filelen: 8320
 result of fseek to middle of file: 0
 result of fwrite to middle of file (should be 1): 1
-fp: a5f6
+fp: a59a
 current offset: 0
 result of fseek: 0
 file length from ftell: 8320
@@ -212,7 +212,7 @@ result of read at offset 0: 512
 test TRENAME 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001fe0  Data: 0002a2  Udata: 0008d0  Total: 002b52
+Base: 000000   Code: 001f84  Data: 0002a2  Udata: 0008d0  Total: 002af6
 64 symbols successfully copied
 current offset: 0
 result of fseek: 0
@@ -221,7 +221,7 @@ trename completed with great success
 test TBDOS 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 00200a  Data: 0002a0  Udata: 0004d0  Total: 00277a
+Base: 000000   Code: 001fae  Data: 0002a0  Udata: 0004d0  Total: 00271e
 61 symbols successfully copied
 CP/M-68K BDOS smoke test
 BDOS version raw: 0x2022
@@ -238,7 +238,7 @@ BDOS smoke test done
 test TPRINTF 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 001a86  Data: 00026c  Udata: 0004d4  Total: 0021c6
+Base: 000000   Code: 001a2a  Data: 00026c  Udata: 0004d4  Total: 00216a
 57 symbols successfully copied
 printf says hello
 fprintf( stdout ) says hello
@@ -246,7 +246,7 @@ fprintf( stderr ) says hello
 test TBIG 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002568  Data: 00026c  Udata: 000ac2  Total: 003296
+Base: 000000   Code: 00250c  Data: 00026c  Udata: 000ac2  Total: 00323a
 58 symbols successfully copied
 tbig: validating 262144 records (33554432 bytes)
 writing sequentially....
@@ -262,13 +262,19 @@ random access boundary probes:
   record 262143 (offset 33554304): OK
 
 probing one record past the documented 0x3ffff limit (record 0x40000)...
-  write past 0x3ffff SUCCEEDED (allowed here; real cp/m-68k documents this as out of range)
+  write past 0x3ffff failed (result -1)
 
 tbig completed with great success
+test TLSEEK
+Aztec 680X0 Assembler 3.6B 6-9-88
+Aztec C68K Rom Linker 3.6b  3-22-88
+Base: 000000   Code: 001f00  Data: 00026e  Udata: 0004d0  Total: 00263e
+56 symbols successfully copied
+tlseek completed with great success
 test TPHI 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002440  Data: 0002fe  Udata: 0004d0  Total: 002c0e
+Base: 000000   Code: 0023e4  Data: 0002fe  Udata: 0004d0  Total: 002bb2
 68 symbols successfully copied
 should tend towards 1.61803398874989484820458683436563811772030
   at  5 iterations: 1.6250000000000000
@@ -280,7 +286,7 @@ done
 test TAP 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002658  Data: 000302  Udata: 0004d0  Total: 002e2a
+Base: 000000   Code: 0025fc  Data: 000302  Udata: 0004d0  Total: 002dce
 72 symbols successfully copied
 starting, should tend towards 1.2020569031595942854...
 first implementation...
@@ -297,7 +303,7 @@ done
 test TMULDIV 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002bd0  Data: 0002fe  Udata: 0004d0  Total: 00339e
+Base: 000000   Code: 002b74  Data: 0002fe  Udata: 0004d0  Total: 003342
 75 symbols successfully copied
 app start
 i8 3 * 14: 42
@@ -484,7 +490,7 @@ tmuldiv ended with great success
 test PIS 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 003556  Data: 000734  Udata: 0004f4  Total: 00417e
+Base: 000000   Code: 0034fa  Data: 000734  Udata: 0004f4  Total: 004122
 96 symbols successfully copied
 soff128: 0, soff: 0, cGen128 1, cGen 128
 startInChunks: 0, limitInChunks 4
@@ -497,7 +503,7 @@ final: 243f6a8885a308d313198a2e03707344a4093822299f31d0082efa98ec4e6c89452821e63
 test MANDLE 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 00282e  Data: 0002fe  Udata: 0004d0  Total: 002ffc
+Base: 000000   Code: 0027d2  Data: 0002fe  Udata: 0004d0  Total: 002fa0
 71 symbols successfully copied
 000000011111111111111111122222233347E7AB322222111100000000000000000000000000000
 000001111111111111111122222222333557BF75433222211111000000000000000000000000000
@@ -527,7 +533,7 @@ Base: 000000   Code: 00282e  Data: 0002fe  Udata: 0004d0  Total: 002ffc
 test TS 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 002df0  Data: 0002fe  Udata: 0004d0  Total: 0035be
+Base: 000000   Code: 002d94  Data: 0002fe  Udata: 0004d0  Total: 003562
 77 symbols successfully copied
 test right shifts
   sizeof int8_t: 1, result ff
@@ -564,7 +570,7 @@ ts completed with great success
 test TF 
 Aztec 680X0 Assembler 3.6B 6-9-88
 Aztec C68K Rom Linker 3.6b  3-22-88
-Base: 000000   Code: 005a64  Data: 00033e  Udata: 0004dc  Total: 00627e
+Base: 000000   Code: 005a08  Data: 00033e  Udata: 0004dc  Total: 006222
 114 symbols successfully copied
 float converted by floattoa: -1.23456699
 float converted by floattoa: 1.23456699
