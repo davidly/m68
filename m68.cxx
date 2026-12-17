@@ -6704,6 +6704,8 @@ struct HeaderCPM68K    // .68k executable files for cp/m 68k v1.3
     }
 };
 
+const uint32_t CPM68K_MAX_RECORD = 0x3ffff; // largest random record number: 32 megabytes per file
+
 struct FCBCPM68K // file control block for cp/m
 {
     uint8_t dr;         // drive
@@ -7635,7 +7637,12 @@ void WriteRandom( m68000 & cpu )
 {
     FCBCPM68K * pfcb = (FCBCPM68K *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
     pfcb->Trace();
-    ACCESS_REG( REG_RESULT ) = 6; // seek past end of disk
+    ACCESS_REG( REG_RESULT ) = 6; // random record number out of range
+    if ( pfcb->GetRandomIOOffset() > CPM68K_MAX_RECORD )
+    {
+        tracer.Trace( "  write random record %#x is beyond the CP/M-68K limit\n", pfcb->GetRandomIOOffset() );
+        return;
+    }
 
     char acFilename[ CPM_FILENAME_LEN ];
     bool ok = parse_FCB_Filename( pfcb, acFilename );
@@ -7677,6 +7684,7 @@ void WriteRandom( m68000 & cpu )
                         // as this random write -- not 128 bytes beyond.
 
                         fseek( fp, file_offset, SEEK_SET );
+                        pfcb->UpdateSequentialOffset( file_offset );
                     }
                     else
                         tracer.Trace( "ERROR: can't write in write random, error %d = %s\n", errno, strerror( errno ) );
@@ -8462,7 +8470,12 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         {
             FCBCPM68K * pfcb = (FCBCPM68K *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
             pfcb->Trace();
-            ACCESS_REG( REG_RESULT ) = 6; // seek past end of disk
+            ACCESS_REG( REG_RESULT ) = 6; // random record number out of range
+            if ( pfcb->GetRandomIOOffset() > CPM68K_MAX_RECORD )
+            {
+                tracer.Trace( "  read random record %#x is beyond the CP/M-68K limit\n", pfcb->GetRandomIOOffset() );
+                break;
+            }
             bool ok = parse_FCB_Filename( pfcb, acFilename );
             if ( ok )
             {
@@ -8575,6 +8588,14 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
             }
             else
                 tracer.Trace( "ERROR: compute file size can't parse filename\n" );
+            break;
+        }
+        case 36: // set random record: the record number of the current sequential position
+        {
+            FCBCPM68K * pfcb = (FCBCPM68K *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
+            pfcb->SetRandomIOOffset( pfcb->GetSequentialOffset() / 128 );
+            pfcb->Trace();
+            ACCESS_REG( REG_RESULT ) = 0;
             break;
         }
         case 40:

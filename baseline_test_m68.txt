@@ -7460,7 +7460,7 @@ random access boundary probes:
   record 262143 (offset 33554304): OK
 
 probing one record past the documented 0x3ffff limit (record 0x40000)...
-  write past 0x3ffff SUCCEEDED (allowed here; real cp/m-68k documents this as out of range)
+  write past 0x3ffff failed (result -1)
 
 tbig completed with great success
 running tgets with redirected stdin
