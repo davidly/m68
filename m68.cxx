@@ -6706,6 +6706,51 @@ struct HeaderCPM68K    // .68k executable files for cp/m 68k v1.3
 
 const uint32_t CPM68K_MAX_RECORD = 0x3ffff; // largest random record number: 32 megabytes per file
 
+FILE * fopen_cpm( const char * name )
+{
+    // open for update, or for reading if the host file is read-only. CP/M can open a read-only file; writes to it fail.
+
+    FILE * fp = fopen( name, "r+b" );
+    if ( !fp && ( EACCES == errno || EPERM == errno || EROFS == errno ) )
+    {
+        fp = fopen( name, "rb" );
+        tracer.Trace( "  '%s' is read-only; opened for reading: %p\n", name, fp );
+    }
+    return fp;
+} //fopen_cpm
+
+// The one drive, A, is described as a 32 megabyte hard disk: 4K blocks (BSH 5, BLM 31, EXM 1 since DSM > 255),
+// 8192 blocks (DSM is the highest block number), 2048 directory entries, no checksum vector, no reserved tracks.
+
+const uint16_t CPM68K_DPB_SPT = 128;
+const uint8_t CPM68K_DPB_BSH = 5;
+const uint8_t CPM68K_DPB_BLM = 31;
+const uint8_t CPM68K_DPB_EXM = 1;
+const uint16_t CPM68K_DPB_DSM = 8191;
+const uint16_t CPM68K_DPB_DRM = 2047;
+const uint32_t CPM68K_DISK_SECTORS = ( (uint32_t) CPM68K_DPB_DSM + 1 ) * ( CPM68K_DPB_BLM + 1 );
+
+void write_cpm68k_dpb( uint8_t * p )
+{
+    // Figure 4-2 of the Programmer's Guide: SPT, BSH, BLM, EXM, reserved, DSM, DRM, reserved, CKS, OFF; big-endian
+    auto put16 = [ & ]( size_t o, uint16_t v ) { p[ o ] = (uint8_t) ( v >> 8 ); p[ o + 1 ] = (uint8_t) v; };
+    memset( p, 0, 16 );
+    put16( 0, CPM68K_DPB_SPT );
+    p[ 2 ] = CPM68K_DPB_BSH;
+    p[ 3 ] = CPM68K_DPB_BLM;
+    p[ 4 ] = CPM68K_DPB_EXM;
+    put16( 6, CPM68K_DPB_DSM );
+    put16( 8, CPM68K_DPB_DRM );
+} //write_cpm68k_dpb
+
+uint32_t cpm68k_free_sectors()
+{
+    // The disk is fictional and files live on the host, so report the whole disk as free (in 128-byte
+    // sectors). Asking the host isn't portable: nested emulators don't implement the statfs system call.
+
+    return CPM68K_DISK_SECTORS;
+} //cpm68k_free_sectors
+
 struct FCBCPM68K // file control block for cp/m
 {
     uint8_t dr;         // drive
@@ -6859,37 +6904,103 @@ static int symbol_compare_cpm( const void * a, const void * b )
     return -1;
 } //symbol_compare_cpm
 
-bool write_fcb_arg( FCBCPM68K * arg, char * pc )
+static bool is_ccp_delimiter( char c )
 {
+    // the CP/M-68K CCP's delimiters for filenames in fill_fcb()
+    return ( (uint8_t) c <= ' ' ) || ( 0 != strchr( "><.,=[];|&/()+-\\", c ) );
+} //is_ccp_delimiter
+
+void write_fcb_arg( FCBCPM68K * arg, const char * pc )
+{
+    // Fill a base page FCB from one command line argument the way the CP/M-68K CCP's fill_fcb() does:
+    // the drive is the one named or else the current disk (A, so 1); * fills the rest of the name or type
+    // with ?; a name stops at the first delimiter and is truncated to 8.3; and a missing argument leaves
+    // a blank name. The CCP uppercases the whole command line; here only the FCBs are uppercased.
+
+    memset( arg, 0, sizeof( FCBCPM68K ) );
+    memset( arg->f, ' ', sizeof( arg->f ) );
+    memset( arg->t, ' ', sizeof( arg->t ) );
+    arg->dr = 1;
+
+    if ( !pc || !*pc )
+        return;
+
     if ( ':' == pc[ 1 ] )
     {
-        if ( pc[0] > 'P' || pc[0] < 'A' )
-            return false; // don't write arguments that don't look like filenames
-
-        arg->dr = 1 + pc[0] - 'A';
+        arg->dr = (uint8_t) ( toupper( pc[ 0 ] ) - 'A' + 1 );
         pc += 2;
     }
 
-    char * dot = strchr( pc, '.' );
-    if ( dot )
+    auto fill = [ & ]( char * field, size_t len )
     {
-        memcpy( & ( arg->f ), pc, get_min( (size_t) 8, (size_t) ( dot - pc ) ) );
-        memcpy( & ( arg->t ), dot + 1, get_min( (size_t) 3, strlen( dot + 1 ) ) );
-    }
-    else
-        memcpy( & ( arg->f ), pc, get_min( (size_t) 8, strlen( pc ) ) );
+        for ( size_t i = 0; i < len; i++ )
+        {
+            if ( '*' == *pc )
+                field[ i ] = '?'; // doesn't advance, so the rest of the field is ? too
+            else if ( !is_ccp_delimiter( *pc ) )
+                field[ i ] = (char) toupper( *pc++ );
+            else
+                field[ i ] = ' ';
+        }
+        while ( !is_ccp_delimiter( *pc ) ) // skip the rest of a long name, including a *
+            pc++;
+    };
 
-    return true;
+    fill( arg->f, sizeof( arg->f ) );
+    if ( '.' == *pc )
+    {
+        pc++;
+        fill( arg->t, sizeof( arg->t ) );
+    }
 } //write_fcb_arg
+
+static bool g_redirectedInputExhausted = false; // a read found the end of redirected input
+static bool g_redirectedInputConsumed = false;  // the app has read at least one redirected character
 
 char get_next_kbd_char()
 {
-    return (char) ConsoleConfiguration::portable_getch();
+    if ( g_redirectedInputExhausted )
+        return 13;
+
+    int ch = ConsoleConfiguration::portable_getch();
+
+    if ( EOF == ch && !isatty( fileno( stdin ) ) )
+    {
+        // Redirected input is exhausted and the app is waiting for a keystroke that can never come.
+        // Returning EOF would hand it 0xff forever (an app asking Y/N loops on it), so return a CR to
+        // finish any line being read, and end_app_if_input_exhausted() ends the app as if it exited.
+
+        tracer.Trace( "  redirected input is exhausted; ending the app\n" );
+        g_redirectedInputExhausted = true;
+        return 13;
+    }
+
+    if ( !isatty( fileno( stdin ) ) )
+        g_redirectedInputConsumed = true;
+
+    return (char) ch;
 } //get_next_kbd_char
+
+void end_app_if_input_exhausted( m68000 & cpu )
+{
+    if ( g_redirectedInputExhausted && !g_terminate )
+    {
+        g_terminate = true;
+        cpu.end_emulation();
+    }
+} //end_app_if_input_exhausted
 
 bool is_kbd_char_available()
 {
-    return g_consoleConfig.portable_kbhit();
+    if ( g_consoleConfig.portable_kbhit() )
+        return true;
+
+    // For redirected input, portable_kbhit() is false only at the end of the input. If the app has read
+    // some of it, it's using the input, and polling now means it's waiting for more that can't come.
+    // Say a character is ready so its next read ends it (see get_next_kbd_char). An app that never
+    // read input (e.g. checking for an abort key with stdin from /dev/null) keeps running.
+
+    return g_redirectedInputExhausted || ( g_redirectedInputConsumed && !isatty( fileno( stdin ) ) );
 } //is_kbd_char_available
 
 bool cpm_read_console( char * buf, size_t bufsize, uint8_t & out_len )
@@ -7254,76 +7365,28 @@ bool load_cpm68k( const char * acApp, const char * acAppArgs )
         return false;
     }
 
-    memset( & ( pbasepage->firstFCB.f ), ' ', 11 ); // 8 filename + 3 type
-    memset( & ( pbasepage->secondFCB.f ), ' ', 11 );
-
     pbasepage->cb_command_tail = arg_len;
     strcpy( (char *) ( pbasepage->command_tail ), acAppArgs );
     tracer.Trace( "arg_len %u, command tail %s\n", arg_len, acAppArgs );
 
-    // put what looks like filenames in the command tail in the two FCBs in the base page. Apps don't much use this.
+    // Like the CCP, put the first two arguments in the base page FCBs. Arguments are separated by
+    // blanks, tabs, or exclamation points; ones that aren't filenames go in as the CCP would put them.
 
-    char acCopy[ 128 ];
-    strcpy( acCopy, acAppArgs );
-
-    char * pcArg1 = 0;
-    char * pcArg2 = 0;
-    char * pa = acCopy;
-
-    while ( *pa && !pcArg2 )
+    char acArgs[ 2 ][ 128 ] = { { 0 }, { 0 } };
+    const char * pa = acAppArgs;
+    for ( int a = 0; a < 2 && *pa && '!' != *pa; a++ )
     {
-        if ( ' ' == *pa )
+        size_t len = 0;
+        while ( *pa && '!' != *pa && ' ' != *pa && '\t' != *pa )
+            acArgs[ a ][ len++ ] = *pa++;
+        acArgs[ a ][ len ] = 0;
+        while ( ' ' == *pa || '\t' == *pa )
             pa++;
-        else if ( '-' == *pa )
-        {
-            while ( *pa && ' ' != *pa )
-                pa++;
-        }
-        else if ( ':' == * ( pa + 1 ) )
-            pa += 2;
-        else if ( !pcArg1 )
-        {
-            pcArg1 = pa;
-            while ( *pa && ' ' != *pa )
-                pa++;
-        }
-        else if ( !pcArg2 )
-        {
-            pcArg2 = pa;
-            while ( *pa && ' ' != *pa )
-                pa++;
-        }
     }
 
-    if ( pcArg1 )
-    {
-        char * p = pcArg1;
-        while ( *p )
-        {
-            if ( ' ' == *p )
-                *p = 0;
-            else
-                p++;
-        }
-        tracer.Trace( "    arg1: '%s'\n", pcArg1 );
-        strupr( pcArg1 );
-        write_fcb_arg( & ( pbasepage->firstFCB ), pcArg1 );
-    }
-
-    if ( pcArg2 )
-    {
-        char * p = pcArg2;
-        while ( *p )
-        {
-            if ( ' ' == *p )
-                *p = 0;
-            else
-                p++;
-        }
-        tracer.Trace( "    arg2: '%s'\n", pcArg2 );
-        strupr( pcArg2 );
-        write_fcb_arg( & ( pbasepage->secondFCB ), pcArg2 );
-    }
+    tracer.Trace( "    arg1: '%s', arg2: '%s'\n", acArgs[ 0 ], acArgs[ 1 ] );
+    write_fcb_arg( & ( pbasepage->firstFCB ), acArgs[ 0 ] );
+    write_fcb_arg( & ( pbasepage->secondFCB ), acArgs[ 1 ] );
 
     // malloc / brk in the C runtime for DR C use some of these values
 
@@ -7859,6 +7922,8 @@ void emulator_invoke_68k_trap3( m68000 & cpu ) // bios
             break;
         }
     }
+
+    end_app_if_input_exhausted( cpu );
 } //emulator_invoke_68k_trap3
 
 uint16_t days_since_jan1_1978()
@@ -8065,7 +8130,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 {
                     // the cp/m 2.2 spec says that filenames may contain question marks. I haven't found an app that uses that.
 
-                    fp = fopen( acFilename, "r+b" );
+                    fp = fopen_cpm( acFilename );
                     if ( fp )
                     {
                         FileEntry fe;
@@ -8453,6 +8518,11 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 tracer.Trace( "ERROR: can't parse old filename in rename\n" );
             break;
         }
+        case 24: // return login vector: bit 0 is drive A, the only drive
+        {
+            ACCESS_REG( REG_RESULT ) = 1;
+            break;
+        }
         case 25: // return current disk
         {
             ACCESS_REG( REG_RESULT ) = 0;
@@ -8475,6 +8545,27 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         }
         case 29: // get read-only vector: return bitmap of read-only drives
         {
+            ACCESS_REG( REG_RESULT ) = 0;
+            break;
+        }
+        case 30: // set file attributes. 0 if the file exists, 0xff otherwise. Host files have no CP/M attributes.
+        {
+            FCBCPM68K * pfcb = (FCBCPM68K *) cpu.getmem( ACCESS_REG( REG_ARG0 ) );
+            pfcb->Trace();
+            ACCESS_REG( REG_RESULT ) = 0xff;
+            if ( parse_FCB_Filename( pfcb, acFilename ) ) // masks away the attribute bits
+            {
+                struct stat st;
+                if ( 0 == stat( acFilename, &st ) )
+                    ACCESS_REG( REG_RESULT ) = 0;
+                else
+                    tracer.Trace( "  set file attributes: '%s' not found\n", acFilename );
+            }
+            break;
+        }
+        case 31: // get disk parameters: copy the 16-byte DPB for the current disk to the address in D1
+        {
+            write_cpm68k_dpb( cpu.getmem( ACCESS_REG( REG_ARG0 ) ) );
             ACCESS_REG( REG_RESULT ) = 0;
             break;
         }
@@ -8501,7 +8592,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 {
                     // dxforth 4.56 relies on this cp/m 2.2 behavior: open / close / read should work.
                     tracer.Trace( "  in random read but the file isn't opened. trying to open it now\n" );
-                    fp = fopen( acFilename, "r+b" );
+                    fp = fopen_cpm( acFilename );
                     if ( fp )
                     {
                         FileEntry fe;
@@ -8587,7 +8678,7 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
                 if ( fp )
                     found = true;
                 else
-                    fp = fopen( acFilename, "r+b" );
+                    fp = fopen_cpm( acFilename );
 
                 if ( fp )
                 {
@@ -8628,6 +8719,15 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
         case 45: // called by BASIC/Z
         {
             // non - CP/M 2.2: set action on hardware error
+            ACCESS_REG( REG_RESULT ) = 0;
+            break;
+        }
+        case 46: // get disk free space: free 128-byte sectors on drive D1.W in the first 4 bytes of the DMA buffer
+        {
+            uint32_t sectors = cpm68k_free_sectors();
+            tracer.Trace( "  free sectors on drive %u: %u\n", (uint16_t) ACCESS_REG( REG_ARG0 ), sectors );
+            uint32_t be = swap_endian32( sectors );
+            memcpy( g_DMA, &be, sizeof( be ) );
             ACCESS_REG( REG_RESULT ) = 0;
             break;
         }
@@ -8822,6 +8922,8 @@ void emulator_invoke_68k_trap2( m68000 & cpu ) // bdos
             break;
         }
     }
+
+    end_app_if_input_exhausted( cpu );
 } //emulator_invoke_68k_trap2
 
 #endif // M68

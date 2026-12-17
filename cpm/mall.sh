@@ -20,7 +20,8 @@ fi
 export _m68runcmd
 
 for arg in e sieve ttt tm fileops tpi t_setjmp tmuldiv mm fopentst tgets \
-           nqueens nq1d cpmenumd primes targs trw trw2 wumpus tbig
+           nqueens nq1d cpmenumd primes targs trw trw2 wumpus tbig \
+           dump find reloc test test2 prtftest stjptst streamio
 do
     echo building $arg
     m.sh $arg

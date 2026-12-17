@@ -408,6 +408,7 @@
               "guest_safe_modules": [
                 "test_build_host",
                 "test_c_builds",
+                "test_cpm_bdos",
                 "test_cpm_exit",
                 "test_ddt",
                 "test_elfto68k_baseline",

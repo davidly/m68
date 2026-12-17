@@ -37,12 +37,25 @@ call ma.bat tp
 
 set _clist=E SIEVE TTT TM FILEOPS TPI TTT68U T_SETJMP TMULDIV TCHK TMOVEP MM ^
            E68 SIEVE68 TEA TBCD TADDSUBM TSHIFT FOPENTST NQUEENS NQ1D CPMENUMD FLOATA ^
-           MANDLE TAP TPHI TS PRIMES TF PIS TARGS NQ68 NQ681D TRW TRW2 TBIG
+           MANDLE TAP TPHI TS PRIMES TF PIS TARGS NQ68 NQ681D TRW TRW2 TBIG ^
+           TEST TEST2 PRTFTEST STJPTST STREAMIO
 
 ( for %%a in (%_clist%) do (
     echo running %%a
     %_M68runcmd% %%a.68k
 ))
+rem STREAMIO's data files
+del /q ZBR*.* ZBL*.* ZBC*.* ZAL*.* ZAR*.* ZAC*.* 2>nul
+
+rem Digital Research utilities built from source
+echo running dump
+%_M68runcmd% dump.68k tgets.txt
+echo running find
+%_M68runcmd% find.68k cry tgets.txt
+echo running reloc, then the relocated sieve
+%_M68runcmd% reloc.68k sieve.68k siever.68k
+%_M68runcmd% siever.68k
+del /q siever.68k 2>nul
 
 rem run app with redirected input
 echo running tgets with redirected stdin

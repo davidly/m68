@@ -25,6 +25,11 @@ m68 can also load and run CP/M 68K .68k binary files. The cpm folder has the Dig
 Those tools all run in m68 along with the binaries they produce. Same for the Pascal and BASIC compilers in the mtpascal and CB68 folders. The DDT debugger works in the emulator including
 instruction tracing and breakpoints.
 
+CP/M apps can take their console input from a file or pipe. When that input runs out, an app
+waiting for a key ends as if it had exited, rather than waiting forever. That includes an app that
+has read some of the input and then polls for more. An app that polls for a key without ever
+reading one (to check for an abort key, say) keeps running when stdin is empty.
+
 `python3 cpm/test_ddt.py` runs an automated session with the shipped `DDT.68K`:
 it loads a generated program, hits two breakpoints, checks instruction restoration,
 single-steps and traces a subroutine, edits a register and memory, and checks the
@@ -90,6 +95,9 @@ cpm folder:
    * ttt68u.s: a 68000 assembly version of ttt with loops unrolled for performance.
    * e68.s and sieve68.s: 68000 assembly versions of these benchmarks
    * tchk.s: validates the chk instruction since I can't get the compilers to generate code using it
+   * dump.c, find.c, reloc.c (with cout.h and machine.h): Digital Research utilities from the CP/M-68K v1.2 sources, built and run by the regression tests
+   * test.c, test2.c, prtftest.c, stjptst.c, streamio.c (with test.h and bugdefs.h): Digital Research's compiler and C runtime tests, also run by the regression tests. test.c reports "error 208" because this folder's v1.3 CLIB gives the ldiv remainder the dividend's sign; the v1.2 CLIB doesn't.
+   * pip.sa, pipsub.sa, stat.sa, statsub.sa, eds.sa, edl.sa, ut68k.sa and the *build.doc files: PL/M sources for PIP, STAT, and ED, for reference only since there is no PL/M compiler here. copy.c (a disk copier) is also source only.
    * m.bat/m.sh: builds C apps
    * ma.bat/ma.sh: builds .s assembly apps that link with the C runtime
    * maa.bat/maa.sh: builds .s assembly apps that don't require the C runtime

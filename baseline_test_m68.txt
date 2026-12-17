@@ -6709,6 +6709,77 @@ building trw
 building trw2
 building wumpus
 building tbig
+building dump
+osif.h, # line 36: (warning) CPM redefined
+osif.h, # line 47: (warning) MC68000 redefined
+machine.h, # line 5: (warning) MC68000 redefined
+machine.h, # line 8: (warning) CPM redefined
+building find
+portab.h, # line 14: (warning) BYTE redefined
+portab.h, # line 15: (warning) UBYTE redefined
+portab.h, # line 16: (warning) BOOLEAN redefined
+portab.h, # line 17: (warning) WORD redefined
+portab.h, # line 18: (warning) UWORD redefined
+portab.h, # line 20: (warning) LONG redefined
+portab.h, # line 21: (warning) ULONG redefined
+portab.h, # line 23: (warning) REG redefined
+portab.h, # line 24: (warning) LOCAL redefined
+portab.h, # line 25: (warning) EXTERN redefined
+portab.h, # line 26: (warning) MLOCAL redefined
+portab.h, # line 27: (warning) GLOBAL redefined
+portab.h, # line 28: (warning) VOID redefined
+portab.h, # line 29: (warning) DEFAULT redefined
+portab.h, # line 30: (warning) FLOAT redefined
+portab.h, # line 31: (warning) DOUBLE redefined
+portab.h, # line 37: (warning) FAILURE redefined
+portab.h, # line 38: (warning) SUCCESS redefined
+portab.h, # line 39: (warning) YES redefined
+portab.h, # line 40: (warning) NO redefined
+portab.h, # line 41: (warning) FOREVER redefined
+portab.h, # line 42: (warning) NULL redefined
+portab.h, # line 43: (warning) NULLPTR redefined
+portab.h, # line 44: (warning) EOF redefined
+portab.h, # line 45: (warning) TRUE redefined
+portab.h, # line 46: (warning) FALSE redefined
+building reloc
+machine.h, # line 5: (warning) MC68000 redefined
+machine.h, # line 8: (warning) CPM redefined
+building test
+"test.c", * 459: (warning) integral type expected
+"test.c", * 459: (warning) integral type expected
+"test.c", * 470: (warning) integral type expected
+"test.c", * 471: (warning) integral type expected
+"test.c", * 534: (warning) integral type expected
+building test2
+building prtftest
+building stjptst
+building streamio
+portab.h, # line 14: (warning) BYTE redefined
+portab.h, # line 15: (warning) UBYTE redefined
+portab.h, # line 16: (warning) BOOLEAN redefined
+portab.h, # line 17: (warning) WORD redefined
+portab.h, # line 18: (warning) UWORD redefined
+portab.h, # line 20: (warning) LONG redefined
+portab.h, # line 21: (warning) ULONG redefined
+portab.h, # line 23: (warning) REG redefined
+portab.h, # line 24: (warning) LOCAL redefined
+portab.h, # line 25: (warning) EXTERN redefined
+portab.h, # line 26: (warning) MLOCAL redefined
+portab.h, # line 27: (warning) GLOBAL redefined
+portab.h, # line 28: (warning) VOID redefined
+portab.h, # line 29: (warning) DEFAULT redefined
+portab.h, # line 30: (warning) FLOAT redefined
+portab.h, # line 31: (warning) DOUBLE redefined
+portab.h, # line 37: (warning) FAILURE redefined
+portab.h, # line 38: (warning) SUCCESS redefined
+portab.h, # line 39: (warning) YES redefined
+portab.h, # line 40: (warning) NO redefined
+portab.h, # line 41: (warning) FOREVER redefined
+portab.h, # line 42: (warning) NULL redefined
+portab.h, # line 43: (warning) NULLPTR redefined
+portab.h, # line 44: (warning) EOF redefined
+portab.h, # line 45: (warning) TRUE redefined
+portab.h, # line 46: (warning) FALSE redefined
 building floating point app floata
 building floating point app mandle
 building floating point app tap
@@ -7168,50 +7239,58 @@ finding 68K files
   file   5:  CPMENUMD.68K     30976
   file   6:       DDT.68K      1792
   file   7:  DDT68000.68K     55168
-  file   8:         E.68K     26752
-  file   9:       E68.68K       640
-  file  10:   FILEOPS.68K     36352
-  file  11:    FLOATA.68K     43136
-  file  12:  FOPENTST.68K     29440
-  file  13:    LINK68.68K     37888
-  file  14:      LO68.68K     23424
-  file  15:    MANDLE.68K     34176
-  file  16:        MM.68K     28416
-  file  17:      MORE.68K     31872
-  file  18:      NM68.68K     16000
-  file  19:      NQ1D.68K     27520
-  file  20:      NQ68.68K      1024
-  file  21:    NQ681D.68K      1024
-  file  22:   NQUEENS.68K     27776
-  file  23:       PIS.68K     43904
-  file  24:    PRIMES.68K     27648
-  file  25:   SENDC68.68K     16384
-  file  26:     SIEVE.68K     26752
-  file  27:   SIEVE68.68K       768
-  file  28:    SIZE68.68K     14592
-  file  29:  TADDSUBM.68K     34688
-  file  30:       TAP.68K     35584
-  file  31:     TARGS.68K     26880
-  file  32:      TBCD.68K     35584
-  file  33:      TBIG.68K     35968
-  file  34:      TCHK.68K     33792
-  file  35:       TEA.68K     83328
-  file  36:        TF.68K     52352
-  file  37:     TGETS.68K     30336
-  file  38:        TM.68K     29696
-  file  39:    TMOVEP.68K     33792
-  file  40:   TMULDIV.68K     32128
-  file  41:        TP.68K     37376
-  file  42:      TPHI.68K     31744
-  file  43:       TPI.68K     27776
-  file  44:       TRW.68K     33920
-  file  45:      TRW2.68K     34048
-  file  46:        TS.68K     38144
-  file  47:    TSHIFT.68K     39040
-  file  48:       TTT.68K     39552
-  file  49:    TTT68U.68K      5120
-  file  50:  T_SETJMP.68K     26880
-  file  51:    WUMPUS.68K     46080
+  file   8:      DUMP.68K     30848
+  file   9:         E.68K     26752
+  file  10:       E68.68K       640
+  file  11:   FILEOPS.68K     36352
+  file  12:      FIND.68K     33664
+  file  13:    FLOATA.68K     43136
+  file  14:  FOPENTST.68K     29440
+  file  15:    LINK68.68K     37888
+  file  16:      LO68.68K     23424
+  file  17:    MANDLE.68K     34176
+  file  18:        MM.68K     28416
+  file  19:      MORE.68K     31872
+  file  20:      NM68.68K     16000
+  file  21:      NQ1D.68K     27520
+  file  22:      NQ68.68K      1024
+  file  23:    NQ681D.68K      1024
+  file  24:   NQUEENS.68K     27776
+  file  25:       PIS.68K     43904
+  file  26:    PRIMES.68K     27648
+  file  27:  PRTFTEST.68K     28800
+  file  28:     RELOC.68K     35968
+  file  29:   SENDC68.68K     16384
+  file  30:     SIEVE.68K     26752
+  file  31:   SIEVE68.68K       768
+  file  32:    SIZE68.68K     14592
+  file  33:   STJPTST.68K     27392
+  file  34:  STREAMIO.68K     45568
+  file  35:  TADDSUBM.68K     34688
+  file  36:       TAP.68K     35584
+  file  37:     TARGS.68K     26880
+  file  38:      TBCD.68K     35584
+  file  39:      TBIG.68K     35968
+  file  40:      TCHK.68K     33792
+  file  41:       TEA.68K     83328
+  file  42:      TEST.68K     46720
+  file  43:     TEST2.68K     37120
+  file  44:        TF.68K     52352
+  file  45:     TGETS.68K     30336
+  file  46:        TM.68K     29696
+  file  47:    TMOVEP.68K     33792
+  file  48:   TMULDIV.68K     32128
+  file  49:        TP.68K     37376
+  file  50:      TPHI.68K     31744
+  file  51:       TPI.68K     27776
+  file  52:       TRW.68K     33920
+  file  53:      TRW2.68K     34048
+  file  54:        TS.68K     38144
+  file  55:    TSHIFT.68K     39040
+  file  56:       TTT.68K     39552
+  file  57:    TTT68U.68K      5120
+  file  58:  T_SETJMP.68K     26880
+  file  59:    WUMPUS.68K     46080
 finding XYZ files
 finding TXT files
   file   0:  FOPENTST.TXT       128
@@ -7463,6 +7542,127 @@ probing one record past the documented 0x3ffff limit (record 0x40000)...
   write past 0x3ffff failed (result -1)
 
 tbig completed with great success
+running TEST
+Beginning 68000 C Compiler Test
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+error 208
+100=100 $64=64 1024=1024 02000=2000 31234l=31234 string 1=string 1 Z=Z
+0xa9b7c3=A9B7C3 0XF1E4=F1E4
+23 = 23 99 = 99 0x111111 = 111111
+Tough Luck!!!
+running TEST2
+Far Freaking Out
+running PRTFTEST
+testing printf
+test	%s: testing printf
+
+test	%c: c
+test	%d: 100, -20, -3000
+test	%D: 100, -20, -3000
+test	%u: 100, 65516, 62536
+test	%U: 100, 4294967276, 4294964296
+test	%o: 144, 177754, 172110
+test	%O: 144, 37777777754, 37777772110
+test	%x: 64, FFEC, F448
+test	%X: 64, FFFFFFEC, FFFFF448
+test '*'	%1d:	100 -20 -3000
+		%-1.1d:	1 - -
+		%01.1d:	1 - -
+		%-01.1d: 1 - -
+
+test '*'	%2d:	100 -20 -3000
+		%-2.2d:	10 -2 -3
+		%02.2d:	10 -2 -3
+		%-02.2d: 10 -2 -3
+
+test '*'	%3d:	100 -20 -3000
+		%-3.3d:	100 -20 -30
+		%03.3d:	100 -20 -30
+		%-03.3d: 100 -20 -30
+
+test '*'	%4d:	 100  -20 -3000
+		%-4.4d:	100  -20  -300
+		%04.4d:	0100 -020 -300
+		%-04.4d: 1000 -200 -300
+
+test '*'	%5d:	  100   -20 -3000
+		%-5.5d:	100   -20   -3000
+		%05.5d:	00100 -0020 -3000
+		%-05.5d: 10000 -2000 -3000
+
+test '*'	%6d:	   100    -20  -3000
+		%-6.6d:	100    -20    -3000 
+		%06.6d:	000100 -00020 -03000
+		%-06.6d: 100000 -20000 -30000
+
+
+	prtftest: 	diverse tests of printf function
+			: succeeded for big modelrunning STJPTST
+
+	This routine tests SETJMP & LONGJMP
+
+	XRET= 0
+	XRET= 0
+	XRET= -18014
+	stjptst: 	test of setjmp & longjmp
+			: succeeded for big model
+	Exiting test routinerunning STREAMIO
+STREAMIO tests the following Stream I/O functions:
+	fopen, fclose, freopen, fseek, ftell, rewind
+as well as functions listed below.
+****************** STREAMIO test starting ****************
+pass 0:		number records = 100, record length = 128
+	case 0: BINARY file i/o on fread,fwrite   g:ZBR100.128 tested: OK
+	case 1: BINARY file i/o on fgets,fputs   g:ZBL100.128 tested: OK
+	case 2: BINARY file i/o on fgetc,fputc   g:ZBC100.128 tested: OK
+	case 3: ASCII file i/o on fgets,fputs   g:ZAL100.128 tested: OK
+	case 4: ASCII file i/o on fread,fwrite   g:ZAR100.128 tested: OK
+	case 5: ASCII file i/o on fgetc,fputc   g:ZAC100.128 tested: OK
+pass 1:		number records = 16, record length = 32
+	case 0: BINARY file i/o on fread,fwrite   g:ZBR16.32 tested: OK
+	case 1: BINARY file i/o on fgets,fputs   g:ZBL16.32 tested: OK
+	case 2: BINARY file i/o on fgetc,fputc   g:ZBC16.32 tested: OK
+	case 3: ASCII file i/o on fgets,fputs   g:ZAL16.32 tested: OK
+	case 4: ASCII file i/o on fread,fwrite   g:ZAR16.32 tested: OK
+	case 5: ASCII file i/o on fgetc,fputc   g:ZAC16.32 tested: OK
+pass 2:		number records = 10, record length = 20
+	case 0: BINARY file i/o on fread,fwrite   g:ZBR10.20 tested: OK
+	case 1: BINARY file i/o on fgets,fputs   g:ZBL10.20 tested: OK
+	case 2: BINARY file i/o on fgetc,fputc   g:ZBC10.20 tested: OK
+	case 3: ASCII file i/o on fgets,fputs   g:ZAL10.20 tested: OK
+	case 4: ASCII file i/o on fread,fwrite   g:ZAR10.20 tested: OK
+	case 5: ASCII file i/o on fgetc,fputc   g:ZAC10.20 tested: OK
+pass 3:		number records = 10000, record length = 20
+	case 0: BINARY file i/o on fread,fwrite   g:ZBR10000.20 tested: OK
+	case 1: BINARY file i/o on fgets,fputs   g:ZBL10000.20 tested: OK
+	case 2: BINARY file i/o on fgetc,fputc   g:ZBC10000.20 tested: OK
+	case 3: ASCII file i/o on fgets,fputs   g:ZAL10000.20 tested: OK
+	case 4: ASCII file i/o on fread,fwrite   g:ZAR10000.20 tested: OK
+	case 5: ASCII file i/o on fgetc,fputc   g:ZAC10000.20 tested: OK
+****************** STREAMIO test completed *************
+******************** number errors: 0 *************
+running dump
+0000 00 (000000):  4261 6279 2044 4F4E 5420 4372 790D 0A0D *Baby DONT Cry...*
+0000 10 (000010):  0A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+0000 20 (000020):  1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+0000 30 (000030):  1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+0000 40 (000040):  1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+0000 50 (000050):  1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+0000 60 (000060):  1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+0000 70 (000070):  1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A 1A1A *................*
+
+*** E O F ***
+running find
+
+FILE:  tgets.txt
+----
+    1:  Baby DONT Cry
+running reloc, then the relocated sieve
+1899 primes.
 running tgets with redirected stdin
 Baby DONT Cry
 read: 'B' == 66 == 42

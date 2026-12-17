@@ -25,11 +25,23 @@ $_m68runcmd -h:1 TP.68K
 
 for arg in E SIEVE TTT TM FILEOPS TPI TTT68U T_SETJMP TMULDIV TCHK TMOVEP MM \
            E68 SIEVE68 TEA TBCD TADDSUBM TSHIFT FOPENTST NQUEENS NQ1D CPMENUMD FLOATA \
-           MANDLE TAP TPHI TS PRIMES TF PIS TARGS NQ68 NQ681D TRW TRW2 TBIG
+           MANDLE TAP TPHI TS PRIMES TF PIS TARGS NQ68 NQ681D TRW TRW2 TBIG \
+           TEST TEST2 PRTFTEST STJPTST STREAMIO
 do
   echo running $arg
   $_m68runcmd -h:1 $arg.68K
 done
+rm -f ZBR*.* ZBL*.* ZBC*.* ZAL*.* ZAR*.* ZAC*.* # STREAMIO's data files
+
+# Digital Research utilities built from source
+echo running dump
+$_m68runcmd -h:1 DUMP.68K TGETS.TXT
+echo running find
+$_m68runcmd -h:1 FIND.68K cry TGETS.TXT
+echo running reloc, then the relocated sieve
+$_m68runcmd -h:1 RELOC.68K SIEVE.68K SIEVER.68K
+$_m68runcmd -h:1 SIEVER.68K
+rm -f SIEVER.68K
 
 # run app with redirected input
 echo running tgets with redirected stdin

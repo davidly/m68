@@ -2,7 +2,8 @@
     CP/M-68K BDOS conformance checks for the emulator, against the CP/M-68K Programmer's Guide.
     Covers return values (9, 10, 21, 26), Search For Next (18) taking no FCB, Program Load (59) and
     Set Exception Vector (61) failures leaving the caller's parameter block intact, the vector list
-    for 61, Direct BIOS Call (50), and Chain To Program (47) rejecting a long name.
+    for 61, Direct BIOS Call (50), Chain To Program (47) rejecting a long name, and the drive functions
+    Return Login Vector (24), Set File Attributes (30), Get Disk Parameters (31), Get Disk Free Space (46).
     Prints only failures, then a summary line.
 */
 
@@ -216,6 +217,48 @@ static void test_chain()
     default_dma();
 } //test_chain
 
+static void test_drive_functions()
+{
+    long result = trap2( 24, 0 ) & 0xffff;
+    check( 1 == result, "login vector is drive A only", result );
+
+    // Get Disk Parameters writes a 16-byte DPB to D1: SPT, BSH, BLM, EXM, res, DSM, DRM, res, CKS, OFF
+    unsigned char dpb[ 18 ];
+    memset( dpb, 0x55, sizeof( dpb ) );
+    result = trap2( 31, (long) dpb ) & 0xffff;
+    check( 0 == result, "get disk parameters returns 0", result );
+    unsigned bsh = dpb[ 2 ], blm = dpb[ 3 ];
+    unsigned dsm = ( dpb[ 6 ] << 8 ) | dpb[ 7 ];
+    unsigned drm = ( dpb[ 8 ] << 8 ) | dpb[ 9 ];
+    check( blm + 1 == ( 1u << bsh ), "block mask matches the block shift", blm );
+    check( dsm > 255 && drm > 0, "disk has blocks and directory entries", dsm );
+    check( 0x55 == dpb[ 16 ] && 0x55 == dpb[ 17 ], "get disk parameters writes only 16 bytes", dpb[ 16 ] );
+
+    // Get Disk Free Space puts a longword sector count in the DMA buffer; at most the disk's size
+    memset( dma, 0, sizeof( dma ) );
+    bdos_cpm( 26, (long) dma );
+    result = trap2( 46, 0 ) & 0xffff;
+    unsigned long sectors = ( (unsigned long) dma[ 0 ] << 24 ) | ( (unsigned long) dma[ 1 ] << 16 ) | ( dma[ 2 ] << 8 ) | dma[ 3 ];
+    check( 0 == result, "get disk free space returns 0", result );
+    check( sectors > 0 && sectors <= ( dsm + 1UL ) * ( blm + 1 ), "free sectors fit on the disk", (long) sectors );
+    default_dma();
+
+    // Set File Attributes: 0 for a file that exists (attribute bits set in f1 and t1), 0xff otherwise
+    int fd = open( "TBDATTR.TMP", O_CREAT | O_TRUNC | O_WRONLY, 0666 );
+    write( fd, "x", 1 );
+    close( fd );
+    FCB fcb;
+    set_name( fcb, "TBDATTR ", "TMP" );
+    fcb.n[ 0 ] |= 0x80;
+    fcb.t[ 0 ] |= 0x80;
+    result = trap2( 30, (long) &fcb ) & 0xffff;
+    check( 0 == result, "set file attributes on an existing file", result );
+    unlink( "TBDATTR.TMP" );
+    set_name( fcb, "TBDNONE ", "TMP" );
+    result = trap2( 30, (long) &fcb ) & 0xffff;
+    check( 0xff == result, "set file attributes on a missing file", result );
+} //test_drive_functions
+
 int main()
 {
     test_return_values();
@@ -225,6 +268,7 @@ int main()
     test_exception_vectors();
     test_direct_bios();
     test_chain();
+    test_drive_functions();
     if ( failures )
         printf( "tbdos failed %d checks\n", failures );
     else

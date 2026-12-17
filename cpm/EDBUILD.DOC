@@ -1,0 +1,25 @@
+
+
+	Commands to build the ED utility on the EXORmacs
+	================================================
+	================================================
+
+
+	1.  Boot up Versados.
+
+	2.  Use the vax utility to log on to the VAX.
+
+	3.  Choose a suitable directory on the VAX for ED68K.OC
+
+	4.  =CHAIN ED
+
+		The submit file ED.CF will compile ed and put the
+		resulting file (ED68K.OC) on the VAX.
+
+	5.  Download ED68K.OC from the VAX to an ALTOS.
+
+	6.  Use the RECONV.COM program to reconvert ED68K.OC to ED.68K
+
+	7.  Port to the EXORmacs by floppy and test under CP/M-68K.
+
+

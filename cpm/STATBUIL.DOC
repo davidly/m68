@@ -1,0 +1,22 @@
+
+
+        Commands to build the STAT utility on the EXORmacs
+        ==================================================
+        ==================================================
+
+        1.  Boot up VERSADOS
+
+        2.  Use the VAX utility to logon to the VAX
+
+        3.  =CHAIN STAT
+
+                The submit file STAT.CF will compile stat and place
+                the resulting output file (STAT68K.OC) on the VAX.
+
+        4.  Download STAT68K.OC to an ALTOS.
+
+        5.  Use the RECONV.COM program to reconvert STAT68K.OC to STAT.68K.
+
+        6.  Port STAT.68K to the EXORmacs and test under CP/M-68K.
+
+

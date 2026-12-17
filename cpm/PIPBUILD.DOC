@@ -1,0 +1,23 @@
+
+
+	Commands to build the PIP utility on the EXORmacs
+	=================================================
+	=================================================
+
+
+	1.  Boot up VERSADOS
+
+	2.  Logon to the VAX using the VAX utility.
+
+	3.  =CHAIN PIP
+
+		The submit file PIP.CF will compile PIP and send the
+		resulting output file (PIP68K.OC) to the VAX.
+
+	4.  Download PIP68K.OC to an ALTOS
+
+	5.  Use the RECONV.COM program to reconvert PIP68K.OC to PIP.68K
+
+	6.  Port to the EXORmacs via a floppy and test under CP/M-68K.
+
+
