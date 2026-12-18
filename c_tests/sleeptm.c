@@ -89,7 +89,7 @@ static const int64_t watchdog_us = 1000000;
 
 struct sample
 {
-    int64_t monotonic_us;
+    int64_t earliest_us, monotonic_us;
     clock_t ticks;
     struct tms cpu_ticks;
     struct rusage usage;
@@ -149,6 +149,8 @@ static bool take_sample( sample & value )
 {
     value.cpu_ticks.tms_utime = value.cpu_ticks.tms_stime = -1;
     value.cpu_ticks.tms_cutime = value.cpu_ticks.tms_cstime = -1;
+    // Bracket the counter reads so a preemption between syscalls is measurable.
+    if ( !read_clock( clock_kind::monotonic, value.earliest_us ) ) return false;
     value.ticks = times( &value.cpu_ticks );
     if ( value.ticks == (clock_t) -1 || value.cpu_ticks.tms_utime < 0 ||
          value.cpu_ticks.tms_stime < 0 || value.cpu_ticks.tms_cutime < 0 ||
@@ -181,7 +183,13 @@ static bool take_sample( sample & value )
         puts( "getrusage(RUSAGE_SELF) failed or returned invalid CPU counters" );
         return false;
     }
-    return read_clock( clock_kind::monotonic, value.monotonic_us );
+    if ( !read_clock( clock_kind::monotonic, value.monotonic_us ) ) return false;
+    if ( value.monotonic_us < value.earliest_us )
+    {
+        puts( "monotonic clock went backwards during sampling" );
+        return false;
+    }
+    return true;
 }
 
 static int64_t cpu_delta_us( const struct timeval & start, const struct timeval & end )
@@ -189,35 +197,122 @@ static int64_t cpu_delta_us( const struct timeval & start, const struct timeval 
     return ( (int64_t) end.tv_sec - start.tv_sec ) * 1000000 + end.tv_usec - start.tv_usec;
 }
 
-static bool check_phase( const char * name, const sample & start, const sample & end,
-                         long ticks_per_second, int64_t minimum_us, int64_t maximum_us,
-                         bool expect_cpu_work )
+enum class phase_result { passed, failed, retry };
+
+static phase_result check_phase( const char * name, const sample & start, const sample & end,
+                                 long ticks_per_second, int64_t minimum_us, int64_t maximum_us,
+                                 bool expect_cpu_work, bool can_retry )
 {
     const int64_t elapsed = end.monotonic_us - start.monotonic_us;
     const int64_t elapsed_ticks = (int64_t) end.ticks - start.ticks;
     const int64_t elapsed_from_ticks = elapsed_ticks * 1000000 / ticks_per_second;
     // Allow two ticks for quantization and extra time between sampling the APIs.
     const int64_t tick_tolerance = 2 * 1000000 / ticks_per_second + 15000;
-    if ( elapsed < minimum_us || elapsed > maximum_us || elapsed_ticks <= 0 ||
-         elapsed_from_ticks < elapsed - tick_tolerance || elapsed_from_ticks > elapsed + tick_tolerance )
+    if ( end.earliest_us < start.monotonic_us || elapsed < minimum_us || elapsed > watchdog_us || elapsed_ticks <= 0 ||
+         elapsed_from_ticks < end.earliest_us - start.monotonic_us - tick_tolerance ||
+         elapsed_from_ticks > end.monotonic_us - start.earliest_us + tick_tolerance )
     {
         printf( "%s: monotonic %" PRId64 " us, times() %" PRId64 " us\n",
                 name, elapsed, elapsed_from_ticks );
-        return false;
+        return phase_result::failed;
     }
 
     const int64_t user_ticks = (int64_t) end.cpu_ticks.tms_utime - start.cpu_ticks.tms_utime;
     const int64_t system_ticks = (int64_t) end.cpu_ticks.tms_stime - start.cpu_ticks.tms_stime;
     const int64_t user_us = cpu_delta_us( start.usage.ru_utime, end.usage.ru_utime );
     const int64_t system_us = cpu_delta_us( start.usage.ru_stime, end.usage.ru_stime );
-    if ( user_ticks < 0 || system_ticks < 0 || user_us < 0 || system_us < 0 ||
-         ( expect_cpu_work && ( user_ticks + system_ticks == 0 || user_us + system_us == 0 ) ) )
+    const bool no_cpu = expect_cpu_work && ( user_ticks + system_ticks == 0 || user_us + system_us == 0 );
+    const bool backwards = user_ticks < 0 || system_ticks < 0 || user_us < 0 || system_us < 0;
+    // A descheduled guest can miss its deadline or receive less than one CPU tick.
+    // Require one complete, on-time sample. Never retry a short sleep or broken clock.
+    if ( !backwards && can_retry && ( elapsed > maximum_us || no_cpu ) ) return phase_result::retry;
+    if ( backwards || no_cpu )
     {
         printf( "%s: times() CPU deltas %" PRId64 "/%" PRId64 " ticks, getrusage() %" PRId64 "/%" PRId64 " us\n",
                 name, user_ticks, system_ticks, user_us, system_us );
+        return phase_result::failed;
+    }
+    if ( elapsed > maximum_us )
+    {
+        printf( "%s: repeatedly late, last duration %" PRId64 " us\n", name, elapsed );
+        return phase_result::failed;
+    }
+    return phase_result::passed;
+}
+
+static bool busy_phase( long ticks_per_second, int64_t start_us )
+{
+    // Use times(NULL) to drive the loop and CLOCK_MONOTONIC to catch stalled ticks.
+    const clock_t work_start = times( 0 );
+    if ( work_start == (clock_t) -1 )
+    {
+        puts( "times(NULL) failed at start of busy phase" );
         return false;
     }
+    volatile uint32_t work = 1;
+    for ( unsigned iterations = 0; ; ++iterations )
+    {
+        for ( unsigned i = 0; i < 256; ++i )
+            work = work * 1664525u + 1013904223u;
+        const clock_t now = times( 0 );
+        if ( now == (clock_t) -1 || now < work_start )
+        {
+            puts( "times(NULL) failed or went backwards during busy phase" );
+            return false;
+        }
+        // Coarse ticks can reach the target early. Require both clocks to reach it.
+        const int64_t tick_us = ( (int64_t) now - work_start ) * 1000000 / ticks_per_second;
+        if ( tick_us >= busy_us || iterations % 16 == 0 )
+        {
+            int64_t monotonic;
+            if ( !read_clock( clock_kind::monotonic, monotonic ) )
+                return false;
+            if ( tick_us > watchdog_us || monotonic < start_us || monotonic - start_us > watchdog_us )
+            {
+                puts( "busy phase: clock went backwards or stalled" );
+                return false;
+            }
+            if ( tick_us >= busy_us && monotonic - start_us >= busy_us ) break;
+        }
+    }
     return true;
+}
+
+static bool run_phase( long ticks_per_second, bool busy )
+{
+    for ( unsigned attempt = 1; ; ++attempt )
+    {
+        sample start = {}, end = {};
+        if ( !take_sample( start ) ) return false;
+#ifdef SLEEPTM_RDTSC
+        const unsigned long long cycles = __rdtsc();
+#endif
+        if ( busy )
+        {
+            if ( !busy_phase( ticks_per_second, start.monotonic_us ) ) return false;
+        }
+        else
+        {
+            const struct timespec request = { 0, sleep_us * 1000 };
+            if ( nanosleep( &request, 0 ) != 0 )
+            {
+                printf( "nanosleep failed: errno %d\n", errno );
+                return false;
+            }
+        }
+#ifdef SLEEPTM_RDTSC
+        if ( __rdtsc() <= cycles )
+        {
+            puts( "rdtsc did not advance" );
+            return false;
+        }
+#endif
+        if ( !take_sample( end ) ) return false;
+        const phase_result result = check_phase( busy ? "busy" : "sleep", start, end, ticks_per_second,
+                                                 busy ? busy_us : sleep_us - 20000,
+                                                 ( busy ? busy_us : sleep_us ) + 100000, busy, attempt < 3 );
+        if ( result != phase_result::retry ) return result == phase_result::passed;
+    }
 }
 
 int main()
@@ -238,68 +333,8 @@ int main()
     if ( !read_clock( clock_kind::realtime, realtime ) )
         return 1;
 
-    sample before = {}, after_sleep = {}, after_work = {};
-    if ( !take_sample( before ) )
+    if ( !run_phase( ticks_per_second, false ) || !run_phase( ticks_per_second, true ) )
         return 1;
-#ifdef SLEEPTM_RDTSC
-    const unsigned long long cycles_before = __rdtsc();
-#endif
-    const struct timespec request = { 0, sleep_us * 1000 };
-    if ( nanosleep( &request, 0 ) != 0 )
-    {
-        printf( "nanosleep failed: errno %d\n", errno );
-        return 1;
-    }
-#ifdef SLEEPTM_RDTSC
-    const unsigned long long cycles_after_sleep = __rdtsc();
-#endif
-    if ( !take_sample( after_sleep ) ||
-         !check_phase( "sleep", before, after_sleep, ticks_per_second, sleep_us - 20000, sleep_us + 100000, false ) )
-        return 1;
-
-    // Use times(NULL) to drive the loop and CLOCK_MONOTONIC to catch stalled ticks.
-    const clock_t work_start = times( 0 );
-    if ( work_start == (clock_t) -1 )
-    {
-        puts( "times(NULL) failed at start of busy phase" );
-        return 1;
-    }
-    volatile uint32_t work = 1;
-    for ( unsigned iterations = 0; ; ++iterations )
-    {
-        for ( unsigned i = 0; i < 256; ++i )
-            work = work * 1664525u + 1013904223u;
-        const clock_t now = times( 0 );
-        if ( now == (clock_t) -1 || now < work_start )
-        {
-            puts( "times(NULL) failed or went backwards during busy phase" );
-            return 1;
-        }
-        if ( ( (int64_t) now - work_start ) * 1000000 / ticks_per_second >= busy_us )
-            break;
-        if ( iterations % 16 == 0 )
-        {
-            int64_t monotonic;
-            if ( !read_clock( clock_kind::monotonic, monotonic ) )
-                return 1;
-            if ( monotonic < after_sleep.monotonic_us || monotonic - after_sleep.monotonic_us > watchdog_us )
-            {
-                puts( "busy phase: monotonic clock went backwards or times(NULL) stalled" );
-                return 1;
-            }
-        }
-    }
-    if ( !take_sample( after_work ) ||
-         !check_phase( "busy", after_sleep, after_work, ticks_per_second, busy_us - 25000, busy_us + 100000, true ) )
-        return 1;
-
-#ifdef SLEEPTM_RDTSC
-    if ( cycles_after_sleep <= cycles_before || __rdtsc() <= cycles_after_sleep )
-    {
-        puts( "rdtsc did not advance during both phases" );
-        return 1;
-    }
-#endif
     puts( "sleepy time ended with great success" );
     return 0;
 }
