@@ -396,7 +396,7 @@ struct SymbolEntryCPM
     void trace()
     {
         printf( "  %#16x", value );
-        printf( "  %10s", name );
+        printf( "  %10.8s", name );
         printf( "  %s\n", get_type() );
     }
 };
@@ -753,8 +753,8 @@ int main( int argc, char * argv[] )
 
         cpmsym.value = sym.value; // address (or value) of the symbol
         cpmsym.type = 0x200; // treat all symbols as text, though some are data
-        strncpy( cpmsym.name, & string_table[ sym.name ], 7 );
-        cpmsym.name[ 7 ] = 0;
+        // up to 8 characters, padded with nulls but not terminated if 8 long (CP/M-68K Programmer's Guide 3.2)
+        strncpy( cpmsym.name, & string_table[ sym.name ], 8 );
     }
 
     if ( trace_status )

@@ -128,7 +128,7 @@ struct SymbolEntryCPM
     void trace()
     {
         printf( "  %#16x", value );
-        printf( "  %10s", name );
+        printf( "  %10.8s", name );
         printf( "  %s\n", get_type() );
     }
 };
@@ -234,8 +234,7 @@ int main( int argc, char * argv[] )
         SymbolEntryCPM entry;
         char * endptr;
         entry.value = strtoul( ac + 1, &endptr, 16 );
-        strncpy( entry.name, ac + 10, 7 );
-        entry.name[ 7 ] = 0; // symbols can be 8 characters long with no null termination, but for simplification I use 7 characters with null termination
+        strncpy( entry.name, ac + 10, 8 ); // up to 8 characters, padded with nulls but not terminated if 8 long (CP/M-68K Programmer's Guide 3.2)
 
         // skip over __H? markers because they aren't as useful for debugging and can conflict with actual function names like main()
 

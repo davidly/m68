@@ -6270,9 +6270,14 @@ void append_string( char * pc, const char * a )
 } //append_string
 
 #pragma pack( push, 1 )
+// In the file, each symbol is 14 bytes: an 8-byte name padded with nulls (but not terminated if
+// it is 8 characters long), a 16-bit type, and a 32-bit value. In memory the name has room for a null.
+
+const size_t cbSymbolEntryCPMFile = 14;
+
 struct SymbolEntryCPM
 {
-    char name[ 8 ];
+    char name[ 9 ];
     uint16_t type;
     uint32_t value;
 
@@ -7069,19 +7074,25 @@ bool read_symbols_cpm( FILE * fp, HeaderCPM68K & head, uint32_t text_base, uint3
 {
     if ( 0 != head.cb_symbols ) // if they exist, load symbols so disassembly and hard termination can show them
     {
-        uint32_t symbol_count = head.cb_symbols / sizeof( SymbolEntryCPM );
-        g_cpmSymbols.resize( symbol_count );
+        uint32_t symbol_count = (uint32_t) ( head.cb_symbols / cbSymbolEntryCPMFile );
+        vector<uint8_t> file_symbols( head.cb_symbols );
         fseek( fp, (long) sizeof( head ) + head.cb_text + head.cb_data, SEEK_SET );
-        size_t read = fread( g_cpmSymbols.data(), head.cb_symbols, 1, fp );
+        size_t read = fread( file_symbols.data(), head.cb_symbols, 1, fp );
         if ( 1 != read )
         {
             printf( "can't read symbol data of cp/m 68k image file\n" );
             return false;
         }
 
+        g_cpmSymbols.resize( symbol_count );
         for ( uint32_t i = 0; i < symbol_count; i++ )
         {
             SymbolEntryCPM & sym = g_cpmSymbols[ i ];
+            const uint8_t * pentry = file_symbols.data() + i * cbSymbolEntryCPMFile;
+            memcpy( sym.name, pentry, 8 );
+            sym.name[ 8 ] = 0; // names of 8 characters aren't null-terminated in the file
+            memcpy( & sym.type, pentry + 8, sizeof( sym.type ) );
+            memcpy( & sym.value, pentry + 10, sizeof( sym.value ) );
             sym.swap_endianness();
             if ( sym.type & 0x400 )
                 sym.value += data_base;
@@ -7089,9 +7100,6 @@ bool read_symbols_cpm( FILE * fp, HeaderCPM68K & head, uint32_t text_base, uint3
                 sym.value += text_base;
             else if ( sym.type & 0x100 )
                 sym.value += bss_base;
-
-            // the DR tools create some symbols that aren't null-terminated. this is valid for internal symbols but difficult to work with.
-            sym.name[ 7 ] = 0;
         }
 
         // add a final entry with a very large value so the lookup doesn't have to worry about that edge case
