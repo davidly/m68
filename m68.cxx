@@ -2305,6 +2305,7 @@ static const SyscalltoRV X32ToRiscV[] = // per https://gpages.juszkiewicz.com.pl
     { 308, SYS_pselect6 },
     { 311, SYS_set_robust_list },
     { 331, SYS_pipe2 },
+    { 340, SYS_prlimit64 },
     { 355, SYS_getrandom },
     { 383, SYS_statx },
     { 384, emulator_sys_x32_x64_arch_prctl },
@@ -2360,6 +2361,7 @@ static const StoRV SparcToRiscV[] = // per https://gpages.juszkiewicz.com.pl/sys
     { 136, SYS_mkdir },
     { 137, SYS_rmdir },
     { 143, SYS_gettid },
+    { 144, SYS_getrlimit },
     { 166, SYS_set_tid_address },
     { 174, emulator_sys_getdents },
     { 188, SYS_exit_group },
@@ -2451,6 +2453,82 @@ template <typename T> static int load_guest( CPUClass & cpu, REG_TYPE address, T
     memcpy( &value, cpu.getmem( address ), sizeof( value ) );
     return 0;
 }
+
+// Guest limits are process-local. Never change the host process's limits.
+// The stack is fixed at startup. Updating its reported limit does not resize it.
+static const unsigned guest_rlimit_stack = 3;
+static const unsigned guest_rlimit_count = 16;
+static rlimit_syscall64 guest_limits[ guest_rlimit_count ];
+
+static void init_guest_limits()
+{
+    for ( auto & limit : guest_limits )
+        limit = { UINT64_MAX, UINT64_MAX };
+    guest_limits[ guest_rlimit_stack ] = { g_stack_commit, g_stack_commit };
+} //init_guest_limits
+
+static int guest_prlimit64( CPUClass & cpu, uint32_t pid, uint32_t resource, REG_TYPE new_addr, REG_TYPE old_addr )
+{
+    rlimit_syscall64 requested;
+    if ( new_addr )
+    {
+        if ( load_guest( cpu, new_addr, requested ) < 0 )
+            return -1;
+        requested.swap_endianness();
+    }
+
+    if ( pid && pid != (uint32_t) getpid() )
+    {
+        errno = ESRCH;
+        return -1;
+    }
+    if ( resource >= guest_rlimit_count )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+
+    rlimit_syscall64 previous = guest_limits[ resource ];
+    if ( new_addr )
+    {
+        if ( requested.rlim_cur > requested.rlim_max )
+        {
+            errno = EINVAL;
+            return -1;
+        }
+        if ( requested.rlim_max > previous.rlim_max )
+        {
+            errno = EPERM;
+            return -1;
+        }
+        guest_limits[ resource ] = requested;
+    }
+    // Linux copies out the old limit after applying the change. The buffers may alias.
+    if ( !old_addr )
+        return 0;
+    previous.swap_endianness();
+    return store_guest( cpu, old_addr, previous );
+} //guest_prlimit64
+
+static int guest_getrlimit( CPUClass & cpu, uint32_t resource, REG_TYPE address )
+{
+    if ( resource >= guest_rlimit_count )
+    {
+        errno = EINVAL;
+        return -1;
+    }
+    rlimit_syscall64 limit = guest_limits[ resource ];
+#if defined( X32OS ) || defined( SPARCOS ) || defined( M68 )
+    rlimit_syscall32 narrow;
+    narrow.rlim_cur = limit.rlim_cur > UINT32_MAX ? UINT32_MAX : (uint32_t) limit.rlim_cur;
+    narrow.rlim_max = limit.rlim_max > UINT32_MAX ? UINT32_MAX : (uint32_t) limit.rlim_max;
+    narrow.swap_endianness();
+    return store_guest( cpu, address, narrow );
+#else
+    limit.swap_endianness();
+    return store_guest( cpu, address, limit );
+#endif
+} //guest_getrlimit
 
 static inline uint32_t swap_endian_reg( uint32_t x ) { return swap_endian32( x ); }
 static inline uint64_t swap_endian_reg( uint64_t x ) { return swap_endian64( x ); }
@@ -2799,26 +2877,6 @@ void emulator_invoke_svc( CPUClass & cpu )
             break;
         }
 #if defined( X32OS )
-        case emulator_sys_ugetrlimit:
-        {
-            uint32_t resource = ACCESS_REG( REG_ARG0 );
-            struct rlimit_syscall32 limit = {};
-            tracer.Trace( "  x86 ugetrlimit resource %u\n", resource );
-            if ( 3 == resource ) // RLIMIT_STACK
-            {
-                limit.rlim_cur = g_stack_commit;
-                limit.rlim_max = g_stack_commit;
-                tracer.Trace( "ugetrlimit stack cur=%08x max=%08x\n", limit.rlim_cur, limit.rlim_max );
-            }
-            else
-            {
-                limit.rlim_cur = 0xffffffff;
-                limit.rlim_max = 0xffffffff;
-            }
-            limit.swap_endianness(); // encode both fields in the guest byte order
-            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG1 ), limit ) );
-            break;
-        }
         case emulator_sys_set_thread_area:
         {
             struct linux_user_desc desc;
@@ -3206,21 +3264,12 @@ void emulator_invoke_svc( CPUClass & cpu )
             update_result_errno( cpu, result );
             break;
         }
-        case SYS_getrlimit:
-        {
-            tracer.Trace( "  syscall command SYS_getrlimit\n" );
-            int resource = (int) ACCESS_REG( REG_ARG0 );
-#if defined( X32OS ) || defined( SPARCOS ) || defined ( M68 )
-            struct rlimit_syscall32 limit;
-#else
-            struct rlimit_syscall64 limit;
+#ifdef X32OS
+        case emulator_sys_ugetrlimit:
 #endif
-
-            limit.rlim_cur = ~decltype( limit.rlim_cur )( 0 );
-            limit.rlim_max = ~decltype( limit.rlim_max )( 0 );
-            update_result_errno( cpu, store_guest( cpu, ACCESS_REG( REG_ARG1 ), limit ) );
+        case SYS_getrlimit:
+            update_result_errno( cpu, guest_getrlimit( cpu, (uint32_t) ACCESS_REG( REG_ARG0 ), ACCESS_REG( REG_ARG1 ) ) );
             break;
-        }
         case SYS_gettimeofday:
         {
             REG_TYPE address = ACCESS_REG( REG_ARG0 );
@@ -5673,7 +5722,8 @@ void emulator_invoke_svc( CPUClass & cpu )
         }
         case SYS_set_robust_list:
         case SYS_prlimit64:
-            // ignore for now
+            update_result_errno( cpu, guest_prlimit64( cpu, (uint32_t) ACCESS_REG( REG_ARG0 ), (uint32_t) ACCESS_REG( REG_ARG1 ),
+                                                       ACCESS_REG( REG_ARG2 ), ACCESS_REG( REG_ARG3 ) ) );
             break;
         case SYS_faccessat:
         {
@@ -10791,6 +10841,7 @@ int main( int argc, char * argv[] )
             assume_false;
         }
 
+        init_guest_limits();
         strcpy( acApp, pcApp );
         bool appExists = file_exists( acApp );
         if ( !appExists )
