@@ -10819,7 +10819,7 @@ int main( int argc, char * argv[] )
         tracer.Trace( "host is little endian: %d, emulated cpu is little endian: %d\n", HOST_IS_LITTLE_ENDIAN, CPU_IS_LITTLE_ENDIAN );
 
         initialize_local_kernel_termios( & g_termios, isatty( 0 ) ? 0 : ( isatty( 1 ) ? 1 : 2 ) );
-        g_consoleConfig.EstablishConsoleOutput( 0, 0 );
+        g_consoleConfig.EstablishConsoleOutput( 0, 0, true );
 
 #ifdef RVOS
         if ( generateRVCTable )
