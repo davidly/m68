@@ -1021,57 +1021,35 @@ template <typename T> always_inlined T m68000::do_sub( T a, T b, bool setx, bool
     return result;
 } //do_sub
 
-uint8_t m68000::bcd_add( uint8_t a, uint8_t b ) // N and V are undefined, but the 68008 sets them
+// Apply decimal corrections to the binary result, including the carry
+// between nibbles. Z is sticky across a multi-byte operation.
+uint8_t m68000::bcd_add( uint8_t a, uint8_t b )
 {
-    uint8_t carry_lo = 0;
-    uint8_t sum_lo = ( a & 0xf ) + ( b & 0xf ) + (uint8_t) flag_x();
-    if ( sum_lo >= 10 )
-    {
-        carry_lo = 1;
-        sum_lo -= 10;
-    }
-
-    uint8_t sum_hi = ( ( a >> 4 ) & 0xf ) + ( ( b >> 4 ) & 0xf ) + carry_lo;
-    if ( sum_hi >= 10 )
-    {
-        setflag_c( true );
-        sum_hi -= 10;
-    }
-    else
-        setflag_c( false );
-
-    uint8_t result = ( sum_hi << 4 ) | sum_lo;
-    setflag_x( flag_c() );
-    if ( 0 != result )
-        setflag_z( false );
+    unsigned x = flag_x();
+    unsigned raw = a + b + x;
+    unsigned adjusted = raw + ( ( a & 15 ) + ( b & 15 ) + x > 9 ? 6 : 0 );
+    bool carry = adjusted > 0x9f;
+    uint8_t result = adjusted + ( carry ? 0x60 : 0 );
+    setflags_cx( carry );
+    setflag_n( result & 0x80 );
+    setflag_v( ( ~raw & result & 0x80 ) != 0 );
+    if ( result ) setflag_z( false );
     return result;
-} //bcd_add
+}
 
-uint8_t m68000::bcd_sub( uint8_t a, uint8_t b ) // N and V are undefined, but the 68008 sets them
+uint8_t m68000::bcd_sub( uint8_t a, uint8_t b )
 {
-    uint8_t borrow_lo = 0;
-    uint8_t diff_lo = ( a & 0xf ) - ( b & 0xf ) - (uint8_t) flag_x();
-    if ( diff_lo >= 10 )
-    {
-        borrow_lo = 1;
-        diff_lo += 10;
-    }
-
-    uint8_t diff_hi = ( ( a >> 4 ) & 0xf ) - ( ( b >> 4 ) & 0xf ) - borrow_lo;
-    if ( diff_hi >= 10 )
-    {
-        setflag_c( true );
-        diff_hi += 10;
-    }
-    else
-        setflag_c( false );
-
-    uint8_t result = ( diff_hi << 4 ) | diff_lo;
-    setflag_x( flag_c() );
-    if ( 0 != result )
-        setflag_z( false );
+    int x = flag_x();
+    int raw = a - b - x;
+    int adjusted = raw - ( ( a & 15 ) < ( b & 15 ) + x ? 6 : 0 );
+    bool borrow = raw < 0;
+    uint8_t result = adjusted - ( borrow ? 0x60 : 0 );
+    setflags_cx( adjusted < 0 );
+    setflag_n( result & 0x80 );
+    setflag_v( ( raw & ~result & 0x80 ) != 0 );
+    if ( result ) setflag_z( false );
     return result;
-} //bcd_sub
+}
 
 // bit N of entry c is set when condition c is true for NZVC == N (the low 4 bits of sr)
 
@@ -1142,6 +1120,10 @@ bool m68000::handle_trap( uint16_t vector, uint32_t pc_return )
         emulator_hard_termination( *this, "trap vector entry is null.", vector );
     }
 
+    // On a word divide trap, clear NZVC before stacking SR. Leave the
+    // application fallback unchanged when no vector is installed.
+    if ( 5 == vector && ( op & 0xf0c0 ) == 0x80c0 )
+        sr &= ~0xf;
     uint16_t original_sr = sr;
     set_supervisor_state();
     push( pc_return );
@@ -1742,7 +1724,7 @@ template <unsigned H> always_inlined bool m68000::fast_group( uint16_t raw, fast
             }
             else if ( ( raw & 0xfff8 ) == 0x4e50 ) // link
             {
-                push( aregs[src] );
+                push( aregs[src] - ( src == 7 ? 4 : 0 ) );
                 aregs[src] = aregs[7];
                 pc += 2;
                 aregs[7] += (int32_t) (int16_t) getui16( pc );
@@ -1922,6 +1904,8 @@ uint64_t m68000::run()
     tracer.Trace( "code at pc %x:\n", pc );
     tracer.TraceBinaryData( getmem( pc ), 128, 4 );
 
+    // T, S, interrupt priority and XNZVC are the only writable SR bits on a 68000.
+    constexpr uint16_t srMask = 0xa71f;
     bool skip_trace = false;
     uint64_t instructions = 0;
 
@@ -2007,7 +1991,7 @@ uint64_t m68000::run()
                 if ( 0x003c == op ) // ori to CCR
                 {
                     pc += 2;
-                    sr |= ( getui16( pc ) & 0xff );
+                    sr |= ( getui16( pc ) & 0x1f );
                 }
                 else if ( 0x007c == op ) // ori to SR
                 {
@@ -2016,7 +2000,7 @@ uint64_t m68000::run()
                             continue;
 
                     pc += 2;
-                    sr |= getui16( pc );
+                    sr |= getui16( pc ) & srMask;
                     perhaps_restore_usermode_state();
                 }
                 else if ( 0x023c == op ) // andi to CCR
@@ -2037,7 +2021,7 @@ uint64_t m68000::run()
                 else if ( 0x0a3c == op ) // eori to CCR
                 {
                     pc += 2;
-                    sr ^= ( getui16( pc ) & 0xff );
+                    sr ^= ( getui16( pc ) & 0x1f );
                 }
                 else if ( 0x0a7c == op ) // eori to SR
                 {
@@ -2046,7 +2030,7 @@ uint64_t m68000::run()
                             continue;
 
                     pc += 2;
-                    sr ^= getui16( pc );
+                    sr ^= getui16( pc ) & srMask;
                     perhaps_restore_usermode_state();
                 }
                 else if ( 0 == opbit( 8 ) && 8 != bits11_8 && ( 3 == op_size || 1 == ea_mode ) )
@@ -2552,7 +2536,7 @@ uint64_t m68000::run()
                         if ( handle_trap( 8, pc ) ) // not in supervisor state
                             continue;
 
-                    sr = pop16();
+                    sr = pop16() & srMask;
                     if ( flag_t() )
                     {
                         g_State |= stateInstructionTrace;
@@ -2569,7 +2553,7 @@ uint64_t m68000::run()
                 }
                 else if ( 0x4e77 == op ) // rtr
                 {
-                    sr = ( ( sr & 0xff00 ) | ( pop16() & 0xff ) );
+                    sr = ( ( sr & 0xff00 ) | ( pop16() & 0x1f ) );
                     pc = pop();
                     continue;
                 }
@@ -2585,7 +2569,7 @@ uint64_t m68000::run()
 
                     bool was_super = flag_s();
                     pc += 2;
-                    sr = getui16( pc );
+                    sr = getui16( pc ) & srMask;
                     if ( was_super )
                         perhaps_restore_usermode_state();
 
@@ -2624,7 +2608,7 @@ uint64_t m68000::run()
                     else if ( 0x13 == bits11_6 ) // move to ccr
                     {
                         op_size = 1;
-                        sr = ( sr & 0xff00 ) | ( 0xff & effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) ) );
+                        sr = ( sr & 0xff00 ) | ( 0x1f & effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) ) );
                     }
                     else if ( 0x1b == bits11_6 ) // move to sr
                     {
@@ -2633,7 +2617,7 @@ uint64_t m68000::run()
                                 continue;
 
                         op_size = 1;
-                        sr = effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
+                        sr = srMask & effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
                         if ( flag_t() )
                         {
                             g_State |= stateInstructionTrace;
@@ -2716,7 +2700,8 @@ uint64_t m68000::run()
                     }
                     else if ( 0x1ca == bits11_3 ) // link
                     {
-                        push( aregs[ ea_reg ] );
+                        // LINK A7 saves the already decremented stack pointer.
+                        push( aregs[ ea_reg ] - ( ea_reg == 7 ? 4 : 0 ) );
                         aregs[ ea_reg ] = aregs[ 7 ];
                         pc += 2;
                         int32_t offset = (int32_t) (int16_t) getui16( pc );
@@ -2916,6 +2901,9 @@ uint64_t m68000::run()
                             op_size = 1;
                             int16_t val = (int16_t) effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
                             int16_t dval = (int16_t) dregs[ op_reg ].w;
+                            setflag_z( dval == 0 );
+                            setflag_v( false );
+                            setflag_c( false );
                             if ( ( dval < 0 ) || ( dval > val ) )
                             {
                                 setflag_n( dval < 0 );
@@ -3280,7 +3268,7 @@ uint64_t m68000::run()
                     uint16_t divisor = effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
                     if ( 0 == divisor )
                     {
-                        if ( handle_trap( 5, pc ) )
+                        if ( handle_trap( 5, pc + 2 ) )
                             continue;
 
                         dregs[ op_reg ].l = 0; // just be nice
@@ -3307,7 +3295,7 @@ uint64_t m68000::run()
                     int16_t divisor = (int16_t) effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
                     if ( 0 == divisor )
                     {
-                        if ( handle_trap( 5, pc ) )
+                        if ( handle_trap( 5, pc + 2 ) )
                             continue;
                         dregs[ op_reg ].l = 0;
                     }

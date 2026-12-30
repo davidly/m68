@@ -1,4 +1,5 @@
 // Run the same saved programs through the fast path and the original decoder.
+#include <initializer_list>
 #include "m68000.cxx"
 
 CDJLTrace tracer;
@@ -32,9 +33,90 @@ static void mix( uint64_t & h, uint64_t value )
     h *= UINT64_C(1099511628211);
 }
 
+// Check architectural results independently of the fast/slow comparison.
+// Boot in supervisor mode and end each snippet with MOVE SR,D7 and TRAP #0.
+static int cpu_regressions()
+{
+    unsigned failed = 0;
+    auto check = [&]( const char * name, uint32_t actual, uint32_t expected ) {
+        if ( actual != expected )
+        {
+            fprintf( stderr, "%s: got %08x, expected %08x\n", name, actual, expected );
+            ++failed;
+        }
+    };
+    vector<uint8_t> memory( 65536 );
+    memory[2] = 0xf0; // SSP = $f000
+    memory[6] = 0x10; // PC = $1000
+    auto run = [&]( std::initializer_list<uint16_t> words, uint32_t d0 = 0, uint32_t d1 = 0 ) {
+        m68000 cpu( memory, 0, 0, 0x2000, 0xf000 );
+        cpu.dregs[0].l = d0;
+        cpu.dregs[1].l = d1;
+        cpu.setui32( 5 * 4, 0x2000 );
+        cpu.setui32( 6 * 4, 0x2000 );
+        cpu.setui16( 0x2000, 0x40c7 );
+        cpu.setui16( 0x2002, 0x4e40 );
+        unsigned address = 0x1000;
+        for ( uint16_t word : words )
+        {
+            cpu.setui16( address, word );
+            address += 2;
+        }
+        cpu.setui16( address, 0x40c7 );
+        cpu.setui16( address + 2, 0x4e40 );
+        cpu.run();
+        return cpu;
+    };
+
+    auto sum = run( { 0x44fc, 4, 0xc101 }, 0x99, 1 );
+    check( "ABCD carry", sum.dregs[0].b, 0 );
+    check( "ABCD sticky Z", sum.dregs[7].w, 0x2315 );
+    check( "ABCD cleared Z stays clear", run( { 0xc101 }, 0x99, 1 ).dregs[7].w, 0x2311 );
+    check( "ABCD correction overflow", run( { 0xc101 }, 0x79, 1 ).dregs[7].w, 0x230a );
+    check( "ABCD double nibble carry", run( { 0xc101 }, 0x0f, 0x0f ).dregs[0].b, 0x24 );
+    auto invalid = run( { 0xc101 }, 0x69, 0x2d );
+    check( "ABCD nibble correction", invalid.dregs[0].b, 0x9c );
+    check( "ABCD negative", invalid.dregs[7].w, 0x2308 );
+    auto diff = run( { 0x8101 }, 0, 1 );
+    check( "SBCD borrow", diff.dregs[0].b, 0x99 );
+    check( "SBCD flags", diff.dregs[7].w, 0x2319 );
+    auto neg = run( { 0x4800 }, 0x80 );
+    check( "NBCD result", neg.dregs[0].b, 0x20 );
+    check( "NBCD flags", neg.dregs[7].w, 0x2313 );
+
+    for ( uint16_t op : { 0x003c, 0x0a3c, 0x44fc } )
+        check( "CCR reserved bits", run( { op, 0xffff } ).dregs[7].w, 0x231f );
+    for ( uint16_t op : { 0x007c, 0x0a7c } )
+        check( "SR reserved bits", run( { op, 0x58e0 } ).dregs[7].w, 0x2300 );
+    check( "MOVE to SR", run( { 0x46fc, 0x7fff } ).dregs[7].w, 0x271f );
+    // Push return address $2000 and a status word with reserved bits set.
+    check( "RTE reserved bits", run( { 0x2f3c, 0, 0x2000, 0x3f3c, 0x7fff, 0x4e73 } ).dregs[7].w, 0x271f );
+    check( "RTR reserved bits", run( { 0x2f3c, 0, 0x2000, 0x3f3c, 0x7fff, 0x4e77 } ).dregs[7].w, 0x231f );
+    auto link = run( { 0x4e57, 0xfff8 } );
+    check( "LINK A7 stack", link.aregs[7], 0xeff4 );
+    check( "LINK A7 saved value", link.getui32( 0xeffc ), 0xeffc );
+    check( "CHK zero", run( { 0x44fc, 0x13, 0x4181 }, 0, 1 ).dregs[7].w, 0x2314 );
+    auto chk = run( { 0x44fc, 0x17, 0x4181 }, 0xffff, 5 );
+    check( "CHK stacked SR", chk.getui16( 0xeffa ), 0x2318 );
+    check( "CHK return PC", chk.getui32( 0xeffc ), 0x1006 );
+    for ( uint16_t op : { 0x80fc, 0x81fc } )
+    {
+        auto div = run( { 0x44fc, 0x1f, op, 0 }, 42 );
+        check( "DIV by zero stacked SR", div.getui16( 0xeffa ), 0x2310 );
+        check( "DIV by zero return PC", div.getui32( 0xeffc ), 0x1008 );
+        check( "DIV by zero dividend", div.dregs[0].l, 42 );
+        // Clear vector 5 before dividing to exercise m68's application fallback.
+        auto fallback = run( { 0x42b8, 20, op, 0 }, 42 );
+        check( "DIV without vector", fallback.dregs[0].l, 0 );
+        check( "DIV without vector stack", fallback.aregs[7], 0xf000 );
+    }
+    return failed ? 1 : 0;
+}
+
 int main( int argc, char ** argv )
 {
     if ( argc != 2 ) return 2;
+    if ( !strcmp( argv[1], "--cpu-tests" ) ) return cpu_regressions();
     FILE * f = fopen( argv[1], "rb" );
     if ( !f ) return 2;
     uint32_t count = read32( f );

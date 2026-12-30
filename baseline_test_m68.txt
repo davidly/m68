@@ -6511,29 +6511,29 @@ result is 0x7 flags 0
 result is 0x8 flags 0
 result is 0x2 flags 0x11
 result is 0 flags 0x11
-result is 0x90 flags 0
+result is 0x90 flags 0x8
 result is 0x40 flags 0x11
 result is 0x1 flags 0
 result is 0 flags 0x4
 result is 0x61 flags 0
-result is 0x99 flags 0x11
-result is 0x98 flags 0x11
+result is 0x99 flags 0x19
+result is 0x98 flags 0x19
 result is 0x34 flags 0
 result is 0x36 flags 0
 result is 0x46 flags 0
-result is 0x96 flags 0x11
-result is 0x99 flags 0x11
+result is 0x96 flags 0x19
+result is 0x99 flags 0x19
 result is 0 flags 0x4
 result is 0x27 flags 0
-result is 0x97 flags 0x11
-result is 0x96 flags 0x11
-result is 0x32 flags 0x11
-result is 0x31 flags 0x11
-result is 0x31 flags 0x11
-result is 0x31 flags 0x11
-result is 0x99 flags 0x11
+result is 0x97 flags 0x19
+result is 0x96 flags 0x19
+result is 0x32 flags 0x13
+result is 0x31 flags 0x13
+result is 0x31 flags 0x13
+result is 0x31 flags 0x13
+result is 0x99 flags 0x19
 result is 0 flags 0x4
-result is 0x80 flags 0x11
+result is 0x80 flags 0x19
 test tshift
 asr.b <register>
   result 14 flags 311
@@ -7085,29 +7085,29 @@ result is 7 flags 0
 result is 8 flags 0
 result is 2 flags 11
 result is 0 flags 11
-result is 90 flags 0
+result is 90 flags 8
 result is 40 flags 11
 result is 1 flags 0
 result is 0 flags 4
 result is 61 flags 0
-result is 99 flags 11
-result is 98 flags 11
+result is 99 flags 19
+result is 98 flags 19
 result is 34 flags 0
 result is 36 flags 0
 result is 46 flags 0
-result is 96 flags 11
-result is 99 flags 11
+result is 96 flags 19
+result is 99 flags 19
 result is 0 flags 4
 result is 27 flags 0
-result is 97 flags 11
-result is 96 flags 11
-result is 32 flags 11
-result is 31 flags 11
-result is 31 flags 11
-result is 31 flags 11
-result is 99 flags 11
+result is 97 flags 19
+result is 96 flags 19
+result is 32 flags 13
+result is 31 flags 13
+result is 31 flags 13
+result is 31 flags 13
+result is 99 flags 19
 result is 0 flags 4
-result is 80 flags 11
+result is 80 flags 19
 running TADDSUBM
   result 11 flags 300
   result 77 flags 300

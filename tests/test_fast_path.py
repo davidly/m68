@@ -397,6 +397,8 @@ class FastPathTests(unittest.TestCase):
                                       *flags, str(ROOT / 'tests/fast_path_fuzz.cxx'), '-o', str(folder / name)]
                 built = subprocess.run(command, capture_output=True, text=True, timeout=1800)
                 self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
+                cpu = subprocess.run([str(folder / name), '--cpu-tests'], capture_output=True, text=True, timeout=30)
+                self.assertEqual(cpu.returncode, 0, name + ': ' + cpu.stdout + cpu.stderr)
                 for corpus, count in corpora:
                     result = subprocess.run([str(folder / name), str(folder / (corpus + '.bin'))],
                                             capture_output=True, text=True, timeout=1800)
