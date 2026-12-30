@@ -37,7 +37,6 @@ static uint32_t g_State = 0; // 32 instead of 8 bits is faster with the msft com
 
 const uint32_t stateTraceInstructions = 1;
 const uint32_t stateEndEmulation = 2;
-const uint32_t stateInstructionTrace = 4;
 
 bool m68000::trace_instructions( bool t )
 {
@@ -1126,6 +1125,7 @@ bool m68000::handle_trap( uint16_t vector, uint32_t pc_return )
         sr &= ~0xf;
     uint16_t original_sr = sr;
     set_supervisor_state();
+    setflag_t( false );
     push( pc_return );
     push16( original_sr );
     pc = getui32( vector * 4 );
@@ -1906,7 +1906,6 @@ uint64_t m68000::run()
 
     // T, S, interrupt priority and XNZVC are the only writable SR bits on a 68000.
     constexpr uint16_t srMask = 0xa71f;
-    bool skip_trace = false;
     uint64_t instructions = 0;
 
     for ( ;; )
@@ -1938,9 +1937,9 @@ uint64_t m68000::run()
 
         uint16_t hi4, ea_reg, ea_mode, op_mode, op_size, op_reg;
         #if defined( NDEBUG ) && !defined( M68_NO_FAST_PATH )
-            // Only the general decoder changes g_State (traps, syscalls, SR writes), so run_fast
-            // keeps going until an instruction needs that decoder, then returns its opcode.
-            op = ( 0 == g_State ) ? run_fast( instructions ) : getui16( pc );
+            // Only the general decoder can change T. While tracing, execute
+            // exactly one instruction before checking for a trace exception.
+            op = ( 0 == g_State && !flag_t() ) ? run_fast( instructions ) : getui16( pc );
         #else
             op = getui16( pc );
         #endif
@@ -1963,23 +1962,14 @@ uint64_t m68000::run()
                 break;
             }
 
-            if ( ( g_State & stateInstructionTrace ) && ! flag_s() ) // no tracing in supervisor mode
-            {
-                if ( skip_trace ) // once tracing is enabled, execute one instruction and then trap.
-                    skip_trace = false;
-                else
-                {
-                    g_State &= ~stateInstructionTrace;
-                    handle_trap( 9, pc );
-                    continue;
-                }
-            }
-
             if ( g_State & stateTraceInstructions )
                 trace_state( hi4, op_reg, op_mode, op_size, ea_mode, ea_reg );
         }
 
-        instructions++;      // 2.6% of runtime
+        // Sample T before any SR writes. A completed branch or instruction
+        // trap can still trace. Illegal and privileged instructions abort.
+        const bool trace_after = flag_t();
+        instructions++;
 
         switch ( hi4 )                   // 16% of runtime setting up for the switch
         {
@@ -2528,7 +2518,7 @@ uint64_t m68000::run()
                 if ( 0x4e75 == op ) // rts
                 {
                     pc = pop();
-                    continue;
+                    goto completed;
                 }
                 else if ( 0x4e73 == op ) // rte
                 {
@@ -2537,28 +2527,26 @@ uint64_t m68000::run()
                             continue;
 
                     sr = pop16() & srMask;
-                    if ( flag_t() )
-                    {
-                        g_State |= stateInstructionTrace;
-                        skip_trace = true;
-                    }
                     pc = pop(); // pop from the supervisor stack
                     perhaps_restore_usermode_state();
-                    continue;
+                    goto completed;
                 }
                 else if ( 0x4e76 == op ) // trapv
                 {
                     if ( flag_v() && handle_trap( 7, pc + 2 ) )
-                        continue;
+                        goto completed;
                 }
                 else if ( 0x4e77 == op ) // rtr
                 {
                     sr = ( ( sr & 0xff00 ) | ( pop16() & 0x1f ) );
                     pc = pop();
-                    continue;
+                    goto completed;
                 }
                 else if ( 0x4e70 == op ) // reset
                 {
+                    if ( !flag_s() && handle_trap( 8, pc ) )
+                        continue;
+
                     // do nothing. should assert -----RESET line for 124 clock periods but no other impact
                 }
                 else if ( 0x4e72 == op ) // stop
@@ -2618,11 +2606,6 @@ uint64_t m68000::run()
 
                         op_size = 1;
                         sr = srMask & effective_value16( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
-                        if ( flag_t() )
-                        {
-                            g_State |= stateInstructionTrace;
-                            skip_trace = true;
-                        }
                         perhaps_restore_usermode_state();
                     }
                     else if ( 0xa == bits11_8 && 3 != op_size ) // tst. size 3 is tas, handled below
@@ -2680,7 +2663,7 @@ uint64_t m68000::run()
                         else
                         {
                             if ( handle_trap( vector + 0x20, pc + 2 ) )
-                                continue;
+                                goto completed;
                         }
                     }
                     else if ( 0x11 == bits11_7 && 0 == ea_mode ) // ext
@@ -2717,12 +2700,12 @@ uint64_t m68000::run()
                         uint32_t address = effective_address( ea_mode, ea_reg, op_size );
                         push( pc + 2 );
                         pc = address;
-                        continue;
+                        goto completed;
                     }
                     else if ( 0x3b == bits11_6 ) // jmp
                     {
                         pc = effective_address( ea_mode, ea_reg, op_size );
-                        continue;
+                        goto completed;
                     }
                     else if ( 0x21 == bits11_6 && 0 == ea_mode ) // swap
                     {
@@ -2908,7 +2891,7 @@ uint64_t m68000::run()
                             {
                                 setflag_n( dval < 0 );
                                 if ( handle_trap( 6, pc + 2 ) )
-                                    continue;
+                                    goto completed;
                             }
                         }
                         else // long. The documentation is ambiguous, but apparently only .w is supported. long is a 68020+ instruction
@@ -2920,7 +2903,7 @@ uint64_t m68000::run()
                             {
                                 setflag_n( dval < 0 );
                                 if ( handle_trap( 6, pc + 2 ) )
-                                    continue;
+                                    goto completed;
                             }
                         }
                     }
@@ -3039,7 +3022,7 @@ uint64_t m68000::run()
                         if ( 0 == divisor )
                         {
                             if ( handle_trap( 5, pc ) )
-                                continue;
+                                goto completed;
 
                             dregs[ dr ].l = 0; // just be nice to bad apps
                             dregs[ dq ].l = 0;
@@ -3087,6 +3070,9 @@ uint64_t m68000::run()
                     }
                     else if ( 0xe6 == bits11_4 ) // move usp
                     {
+                        if ( !flag_s() && handle_trap( 8, pc ) )
+                            continue;
+
                         if ( opbit( 3 ) )
                             aregs[ ea_reg ] = usp;
                         else
@@ -3138,7 +3124,7 @@ uint64_t m68000::run()
                         {
                             int16_t displacement = (int16_t) getui16( pc );
                             pc += displacement;
-                            continue;
+                            goto completed;
                         }
                     }
                 }
@@ -3221,12 +3207,12 @@ uint64_t m68000::run()
                     pc += 2;
                     push( pc + ( two_byte_displacement ? 2 : 0 ) );
                     pc += displacement;
-                    continue;
+                    goto completed;
                 }
                 else if ( check_condition( condition ) ) // bcc including bra
                 {
                     pc += ( 2 + displacement );
-                    continue;
+                    goto completed;
                 }
 
                 if ( two_byte_displacement )
@@ -3269,7 +3255,7 @@ uint64_t m68000::run()
                     if ( 0 == divisor )
                     {
                         if ( handle_trap( 5, pc + 2 ) )
-                            continue;
+                            goto completed;
 
                         dregs[ op_reg ].l = 0; // just be nice
                     }
@@ -3296,7 +3282,7 @@ uint64_t m68000::run()
                     if ( 0 == divisor )
                     {
                         if ( handle_trap( 5, pc + 2 ) )
-                            continue;
+                            goto completed;
                         dregs[ op_reg ].l = 0;
                     }
                     else
@@ -3877,7 +3863,10 @@ uint64_t m68000::run()
                 unhandled();
         } // switch
 
-        pc += 2;       // 7.8% of runtime
+        pc += 2;
+completed:
+        if ( trace_after && !( g_State & stateEndEmulation ) )
+            handle_trap( 9, pc );
     } // for
 
     return instructions;

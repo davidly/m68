@@ -54,6 +54,10 @@ static int cpu_regressions()
         cpu.dregs[1].l = d1;
         cpu.setui32( 5 * 4, 0x2000 );
         cpu.setui32( 6 * 4, 0x2000 );
+        cpu.setui32( 8 * 4, 0x2000 );
+        cpu.setui32( 9 * 4, 0x2000 );
+        cpu.setui32( 33 * 4, 0x2100 );
+        cpu.setui16( 0x2100, 0x4e40 );
         cpu.setui16( 0x2000, 0x40c7 );
         cpu.setui16( 0x2002, 0x4e40 );
         unsigned address = 0x1000;
@@ -110,6 +114,35 @@ static int cpu_regressions()
         check( "DIV without vector", fallback.dregs[0].l, 0 );
         check( "DIV without vector stack", fallback.aregs[7], 0xf000 );
     }
+    // ORI sets T. Only the first MOVEQ should execute, even with run_fast.
+    auto trace = run( { 0x007c, 0x8000, 0x7007, 0x7009 } );
+    check( "trace single step", trace.dregs[0].l, 7 );
+    check( "trace live SR", trace.dregs[7].w, 0x2300 );
+    check( "trace saved SR", trace.getui16( 0xeffa ), 0xa300 );
+    check( "trace next PC", trace.getui32( 0xeffc ), 0x1006 );
+    auto branch = run( { 0x46fc, 0xa300, 0x6002, 0x7009, 0x700b } );
+    check( "trace branch target", branch.getui32( 0xeffc ), 0x1008 );
+    check( "trace before branch target executes", branch.dregs[0].l, 0 );
+    auto clear = run( { 0x0a7c, 0x8000, 0x027c, 0x7fff, 0x7009 } );
+    check( "trace sampled before ANDI", clear.getui32( 0xeffc ), 0x1008 );
+    check( "trace saves updated SR", clear.getui16( 0xeffa ), 0x2300 );
+    auto trap = run( { 0x007c, 0x8000, 0x4e41 } );
+    check( "TRAP before trace", trap.aregs[7], 0xeff4 );
+    check( "trace stacked handler", trap.getui32( 0xeff6 ), 0x2100 );
+    check( "TRAP return PC", trap.getui32( 0xeffc ), 0x1006 );
+    // Return to user mode with T set. Privilege violations abort the
+    // instruction and must not generate a second frame for tracing.
+    for ( uint16_t op : { 0x4e60, 0x4e68, 0x4e70, 0x4e72, 0x4e73, 0x46fc } )
+    {
+        auto fault = run( { 0x2f3c, 0, 0x100c, 0x3f3c, 0x8300, 0x4e73, op, 0x2300 } );
+        check( "privilege stack", fault.aregs[7], 0xeffa );
+        check( "privilege saved SR", fault.getui16( 0xeffa ), 0x8300 );
+        check( "privilege fault PC", fault.getui32( 0xeffc ), 0x100c );
+        check( "privilege handler SR", fault.dregs[7].w, 0x2300 );
+    }
+    auto stop = run( { 0x4e72, 0x2300 }, 42 );
+    check( "STOP exit syscall", stop.dregs[0].l, 93 );
+    check( "STOP exit status", stop.dregs[1].l, 42 );
     return failed ? 1 : 0;
 }
 
