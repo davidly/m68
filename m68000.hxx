@@ -278,8 +278,11 @@ private:
     uint32_t effective_value32( uint16_t ea_mode, uint16_t ea_reg, uint32_t x );
     uint32_t effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
     const char * effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size );
-    int32_t decode_ea_displacement( bool & is_a, bool & is_l, uint16_t & Xn );
-    int32_t get_ea_displacement();
+    template <bool format>
+    uint32_t indexed_address( uint32_t base_value, const char * base_name = nullptr, char * text = nullptr, size_t capacity = 0 );
+    void bit_field();
+    void compare_and_swap();
+    void module_control();
     template <typename T> T do_add( T a, T b, bool setx, bool addx );
     template <typename T> T do_sub( T a, T b, bool setx, bool subx );
     bool check_condition( uint16_t c );

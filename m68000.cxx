@@ -91,28 +91,80 @@ const char * m68000::render_flags()
     return flags;
 } //render_flags
 
-inline int32_t m68000::decode_ea_displacement( bool & is_a, bool & is_l, uint16_t & Xn )
+// PC-relative operands use the address of the first extension word,
+// even when the full format consumes additional displacements.
+template <bool format>
+uint32_t m68000::indexed_address( uint32_t base_value, const char * base_name, char * text, size_t capacity )
 {
-    // 16 bits: 15        14-12       11                10-9                8  7-0
-    //          1=a, 0=d  0-7 Xn reg  1=l, 0=w from Xn  scale 0=1 on 68000  0  signed 8-bit displacement
-
     pc += 2;
-    uint16_t extension = getui16( pc );
-    is_a = get_bit16( extension, 15 );
-    Xn = get_bits16( extension, 12, 3 );
-    is_l = get_bit16( extension, 11 );
-    uint16_t scale = get_bits16( extension, 9, 2 );
-    if ( 0 != scale || get_bit16( extension, 8 ) )
+    uint16_t ext = getui16( pc );
+    unsigned n = ( ext >> 12 ) & 7, scale = ( ext >> 9 ) & 3;
+    uint32_t index = ( ext & 0x8000 ) ? aregs[ n ] : dregs[ n ].l;
+
+    if ( !( ext & 0x800 ) )
+        index = (int16_t) index;
+    index <<= scale;
+
+    char name[ 12 ];
+    if ( format )
+        snprintf( name, sizeof( name ), "%c%u.%c*%u", ( ext & 0x8000 ) ? 'a' : 'd', n, ( ext & 0x800 ) ? 'l' : 'w', 1u << scale );
+
+    if ( !( ext & 0x100 ) )
     {
-        tracer.Trace( "ea displacement word scale isn't 0 or bit8 is 1, so it's not a 68000 instruction: %#x\n", extension );
-        unhandled(); // it's a post-68000 instruction
+        if ( format )
+            snprintf( text, capacity, "(%d,%s,%s)", (int8_t) ext, base_name, name );
+        return base_value + index + (int8_t) ext;
     }
-    return (int8_t) ( 0xff & extension );
-} //decode_ea_displacement
+
+    unsigned bd = ( ext >> 4 ) & 3, indirect = ext & 7;
+    if ( !bd || ( ext & 8 ) || 4 == indirect )
+        unhandled();
+
+    auto displacement = [ & ]( unsigned size ) -> uint32_t
+    {
+        if ( 2 == size )
+        {
+            pc += 2;
+            return (int16_t) getui16( pc );
+        }
+        if ( 3 == size )
+        {
+            pc += 4;
+            return getui32( pc - 2 );
+        }
+        return 0;
+    };
+
+    uint32_t inner = displacement( bd ), outer = displacement( indirect & 3 );
+
+    if ( ext & 0x80 )
+        base_value = 0;
+    if ( ext & 0x40 )
+        index = 0;
+
+    if ( format )
+    {
+        const char * b = ( ext & 0x80 ) ? "0" : base_name;
+        const char * x = ( ext & 0x40 ) ? "0" : name;
+        if ( !indirect )
+            snprintf( text, capacity, "(%d,%s,%s)", (int32_t) inner, b, x );
+        else
+            snprintf( text, capacity, indirect < 4 ? "([%d,%s,%s],%d)" : "([%d,%s],%s,%d)",
+                      (int32_t) inner, b, x, (int32_t) outer );
+        return 0; // tracing only
+    }
+
+    base_value += inner;
+    if ( !indirect )
+        return base_value + index;
+    if ( indirect < 4 )
+        return getui32( base_value + index ) + outer;
+    return getui32( base_value ) + index + outer;
+} //indexed_address
 
 const char * m68000::effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size )
 {
-    static char ea[ 40 ];
+    static char ea[ 64 ];
     ea[0] = 0;
 
     switch ( ea_mode )
@@ -151,10 +203,8 @@ const char * m68000::effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16
         }
         case 6: // Address with index (d8, An, Xn)
         {
-            bool is_a, is_l;
-            uint16_t Xn;
-            int32_t displacement = decode_ea_displacement( is_a, is_l, Xn );
-            snprintf( ea, _countof( ea ), "(%d,a%u,%c%u.%c)", displacement, ea_reg, is_a ? 'a' : 'd', Xn, is_l ? 'l' : 'w' );
+            char base_name[] = { 'a', (char) ( '0' + ea_reg ), 0 };
+            indexed_address<true>( aregs[ ea_reg ], base_name, ea, sizeof( ea ) );
             break;
         }
         case 7: // several
@@ -184,10 +234,7 @@ const char * m68000::effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16
                 }
                 case 3: // program counter with index. ( d8, PC, Dn )
                 {
-                    bool is_a, is_l;
-                    uint16_t Xn;
-                    int32_t displacement = decode_ea_displacement( is_a, is_l, Xn );
-                    snprintf( ea, _countof( ea ), "(#%d,pc,%c%u.%c)", displacement, is_a ? 'a' : 'd', Xn, is_l ? 'l' : 'w' );
+                    indexed_address<true>( pc + 2, "pc", ea, sizeof( ea ) );
                     break;
                 }
                 case 4: // immediate #imm
@@ -218,16 +265,91 @@ const char * m68000::effective_string( uint16_t ea_mode, uint16_t ea_reg, uint16
     return ea;
 } //effective_string
 
-int32_t m68000::get_ea_displacement()
+// Bit zero is the most significant bit. Register fields wrap at 32 bits.
+// A memory field may begin before the effective address and touch five bytes.
+void m68000::bit_field()
 {
-    bool is_a, is_l;
-    uint16_t Xn;
-    int32_t displacement = decode_ea_displacement( is_a, is_l, Xn );
-    int32_t reg_displacement = is_a ? aregs[ Xn ] : dregs[ Xn ].l;
-    if ( !is_l )
-        reg_displacement = (int16_t) reg_displacement; // both A and D registers behave like this per experimentation
-    return displacement + reg_displacement;
-} //get_ea_displacement
+    unsigned mode = ( op >> 3 ) & 7, reg = op & 7, kind = ( op >> 8 ) & 7;
+    bool write = 2 == kind || 4 == kind || 6 == kind || 7 == kind;
+
+    if ( 1 == mode || 3 == mode || 4 == mode || ( 7 == mode && reg > ( write ? 1u : 3u ) ) )
+        unhandled();
+
+    pc += 2;
+    unsigned ext = getui16( pc ), dn = ( ext >> 12 ) & 7;
+    int32_t offset = ( ext & 0x800 ) ? (int32_t) dregs[ ( ext >> 6 ) & 7 ].l : (int32_t) ( ( ext >> 6 ) & 31 );
+    unsigned width = ( ext & 32 ? dregs[ ext & 7 ].l : ext ) & 31;
+    if ( !width )
+        width = 32;
+
+    uint32_t mask = UINT32_MAX >> ( 32 - width ), address = 0;
+    uint64_t data = 0;
+    unsigned count = 0, shift;
+
+    if ( mode )
+    {
+        address = effective_address( mode, reg, 0 ) + ( offset >> 3 );
+        count = ( ( offset & 7 ) + width + 7 ) / 8;
+        shift = count * 8 - ( offset & 7 ) - width;
+        for ( unsigned i = 0; i < count; ++i )
+            data = ( data << 8 ) | getui8( address + i );
+    }
+    else
+    {
+        uint32_t v = dregs[ reg ].l;
+        data = ( (uint64_t) v << 32 ) | v;
+        offset &= 31;
+        shift = 64 - offset - width;
+    }
+
+    uint32_t field = ( 7 == kind ? dregs[ dn ].l : (uint32_t) ( data >> shift ) ) & mask;
+    set_nzcv32( field << ( 32 - width ) );
+
+    switch( kind )
+    {
+        case 0: // BFTST
+            return;
+        case 1: // BFEXTU
+            dregs[ dn ].l = field;
+            return;
+        case 2: // BFCHG
+            field ^= mask;
+            break;
+        case 3: // BFEXTS
+            dregs[ dn ].l = flag_n() ? field | ~mask : field;
+            return;
+        case 4: // BFCLR
+            field = 0;
+            break;
+        case 5: // BFFFO
+        {
+            unsigned n = 0;
+            while ( n < width && !( field & ( 1u << ( width - 1 - n ) ) ) )
+                ++n;
+            dregs[ dn ].l = (uint32_t) offset + n;
+            return;
+        }
+        case 6: // BFSET
+            field = mask;
+            break;
+        case 7: // BFINS
+            break;
+    }
+
+    uint64_t bits = (uint64_t) mask << shift, value = (uint64_t) field << shift;
+
+    if ( mode )
+    {
+        data = ( data & ~bits ) | value;
+        for ( unsigned i = count; i; --i )
+        {
+            setui8( address + i - 1, (uint8_t) data );
+            data >>= 8;
+        }
+    }
+    else
+        dregs[ reg ].l = ( dregs[ reg ].l & ~(uint32_t) ( bits | ( bits >> 32 ) ) ) | (uint32_t) ( value | ( value >> 32 ) );
+} //bit_field
 
 always_inlined uint32_t m68000::effective_address( uint16_t ea_mode, uint16_t ea_reg, uint16_t op_size )
 {
@@ -266,7 +388,7 @@ always_inlined uint32_t m68000::effective_address( uint16_t ea_mode, uint16_t ea
         }
         case 6: // Address with index ( d8, An, Xn )
         {
-            return aregs[ ea_reg ] + get_ea_displacement();
+            return indexed_address<false>( aregs[ ea_reg ] );
         }
         case 7: // several
         {
@@ -290,8 +412,7 @@ always_inlined uint32_t m68000::effective_address( uint16_t ea_mode, uint16_t ea
                 }
                 case 3: // program counter with index. ( d8, pc, Xn )
                 {
-                    int32_t displacement = get_ea_displacement(); // this modifies pc so must be a separate line
-                    return pc + displacement;
+                    return indexed_address<false>( pc + 2 );
                 }
                 case 4: // immediate #imm
                 {
@@ -467,7 +588,40 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
             uint16_t bits11_6 = opbits( 6, 6 );
             uint16_t bits11_8 = bits11_6 >> 2;
 
-            if ( 0x003c == op ) // ori to CCR
+            if ( 0x06c0 == ( op & 0xffc0 ) )
+            {
+                if ( ea_mode < 2 )
+                    tracer.Trace( "rtm %c%u\n", ea_mode ? 'a' : 'd', ea_reg );
+                else
+                {
+                    pc += 2;
+                    unsigned count = getui16( pc ) & 255;
+                    tracer.Trace( "callm #%u, %s\n", count, effective_string( ea_mode, ea_reg, 2 ) );
+                }
+            }
+            else if ( 0x0cfc == op || 0x0efc == op )
+            {
+                unsigned a = getui16( pc + 2 ), b = getui16( pc + 4 );
+                tracer.Trace( "cas2.%c d%u:d%u,d%u:d%u,(%c%u):(%c%u)\n", get_size( ( op_reg & 3 ) - 1 ),
+                              a & 7, b & 7, ( a >> 6 ) & 7, ( b >> 6 ) & 7,
+                              ( a & 0x8000 ) ? 'a' : 'd', ( a >> 12 ) & 7,
+                              ( b & 0x8000 ) ? 'a' : 'd', ( b >> 12 ) & 7 );
+            }
+            else if ( 0x08c0 == ( op & 0xf9c0 ) && ( op & 0x600 ) )
+            {
+                pc += 2;
+                unsigned ext = getui16( pc ), size = ( op_reg & 3 ) - 1;
+                tracer.Trace( "cas.%c d%u,d%u,%s\n", get_size( size ), ext & 7, ( ext >> 6 ) & 7,
+                              effective_string( ea_mode, ea_reg, size ) );
+            }
+            else if ( 0x00c0 == ( op & 0xf9c0 ) && 3 != op_reg )
+            {
+                pc += 2;
+                uint16_t ext = getui16( pc );
+                tracer.Trace( "%s.%c %s, %c%u\n", ( ext & 0x800 ) ? "chk2" : "cmp2", "bwl"[ op_reg ],
+                              effective_string( ea_mode, ea_reg, op_reg ), ( ext & 0x8000 ) ? 'a' : 'd', ( ext >> 12 ) & 7 );
+            }
+            else if ( 0x003c == op ) // ori to CCR
                 tracer.Trace( "ori #%x, ccr\n", getui16( pc + 2 ) & 0xff );
             else if ( 0x007c == op ) // ori to SR
                 tracer.Trace( "ori #%x, ssr\n", getui16( pc + 2 ) );
@@ -589,7 +743,26 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
         }
         case 4:
         {
-            if ( 0x4e73 == op ) // rte
+            if ( 0x4c00 == ( op & 0xffc0 ) )
+            {
+                pc += 2;
+                unsigned ext = getui16( pc );
+                tracer.Trace( "mul%c.l %s,", ( ext & 0x800 ) ? 's' : 'u', effective_string( ea_mode, ea_reg, 2 ) );
+                if ( ext & 0x400 )
+                    tracer.Trace( "d%u:", ext & 7 );
+                tracer.Trace( "d%u\n", ( ext >> 12 ) & 7 );
+            }
+            else if ( 0x42c0 == ( op & 0xffc0 ) )
+                tracer.Trace( "move ccr,%s\n", effective_string( ea_mode, ea_reg, 1 ) );
+            else if ( 0x49c0 == ( op & 0xfff8 ) )
+                tracer.Trace( "extb.l d%u\n", ea_reg );
+            else if ( 0x4808 == ( op & 0xfff8 ) )
+                tracer.Trace( "link.l a%u, #%d\n", ea_reg, (int32_t) getui32( pc + 2 ) );
+            else if ( 0x4e74 == op )
+                tracer.Trace( "rtd #%d\n", (int16_t) getui16( pc + 2 ) );
+            else if ( 0x4848 == ( op & 0xfff8 ) )
+                tracer.Trace( "bkpt #%u\n", ea_reg );
+            else if ( 0x4e73 == op ) // rte
                 tracer.Trace( "rte\n" );
             else if ( 0x4e75 == op ) // rts
                 tracer.Trace( "rts\n" );
@@ -721,7 +894,17 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
         }
         case 5: // addq / subq / Scc / DBcc
         {
-            if ( 1 == ea_mode && 3 == op_size ) // DBcc
+            if ( 3 == op_size && 7 == ea_mode && ea_reg >= 2 && ea_reg <= 4 )
+            {
+                unsigned cc = opbits( 8, 4 );
+                tracer.Trace( "trap%s", cc < 2 ? ( cc ? "f" : "t" ) : condition_string( cc ) );
+                if ( 2 == ea_reg )
+                    tracer.Trace( ".w #%x", getui16( pc + 2 ) );
+                if ( 3 == ea_reg )
+                    tracer.Trace( ".l #%x", getui32( pc + 2 ) );
+                tracer.Trace( "\n" );
+            }
+            else if ( 1 == ea_mode && 3 == op_size ) // DBcc
             {
                 uint16_t condition = opbits( 8, 4 );
                 int16_t displacement = (int16_t) getui16( pc + 2 );
@@ -752,11 +935,12 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
         case 6: // bra / bsr / bcc
         {
             uint16_t condition = opbits( 8, 4 );
-            int16_t displacement = (int8_t) ( op & 0xff );
-            if ( 0 == displacement )
+            int32_t displacement = (int8_t) op;
+            if ( !displacement )
                 displacement = (int16_t) getui16( pc + 2 );
-
-            tracer.Trace( "b%s %d\n", condition_string( condition ), displacement + 2 );
+            else if ( -1 == displacement )
+                displacement = (int32_t) getui32( pc + 2 );
+            tracer.Trace( "b%s %d\n", condition_string( condition ), (int32_t) ( 2u + displacement ) );
             break;
         }
         case 7: // moveq
@@ -779,6 +963,9 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
                 else // data register mode
                     tracer.Trace( "sbcd d%u, d%u\n", ea_reg, op_reg );
             }
+            else if ( ( 5 == op_mode || 6 == op_mode ) && ea_mode <= 1 )
+                tracer.Trace( ea_mode ? "%s -(a%u), -(a%u), #%x\n" : "%s d%u, d%u, #%x\n",
+                              5 == op_mode ? "pack" : "unpk", ea_reg, op_reg, getui16( pc + 2 ) );
             else if ( 3 == op_mode ) // divu
             {
                 op_size = 1; // word operation
@@ -912,7 +1099,29 @@ void m68000::trace_state( uint16_t hi4, uint16_t op_reg, uint16_t op_mode, uint1
         {
             char cdir = opbit( 8 ) ? 'l' : 'r';
 
-            if ( 0 == op_reg && 3 == op_size ) // ASd memory
+            if ( 3 == op_size && op_reg > 3 )
+            {
+                static const char * names[] = { "bftst", "bfextu", "bfchg", "bfexts", "bfclr", "bfffo", "bfset", "bfins" };
+                unsigned kind = ( op >> 8 ) & 7;
+                pc += 2;
+                unsigned ext = getui16( pc ), width = ext & 31;
+                tracer.Trace( "%s ", names[ kind ] );
+                if ( 7 == kind )
+                    tracer.Trace( "d%u,", ( ext >> 12 ) & 7 );
+                tracer.Trace( "%s{", effective_string( ea_mode, ea_reg, 0 ) );
+                if ( ext & 0x800 )
+                    tracer.Trace( "d%u:", ( ext >> 6 ) & 7 );
+                else
+                    tracer.Trace( "%u:", ( ext >> 6 ) & 31 );
+                if ( ext & 32 )
+                    tracer.Trace( "d%u}", ext & 7 );
+                else
+                    tracer.Trace( "%u}", width ? width : 32 );
+                if ( 1 == kind || 3 == kind || 5 == kind )
+                    tracer.Trace( ",d%u", ( ext >> 12 ) & 7 );
+                tracer.Trace( "\n" );
+            }
+            else if ( 0 == op_reg && 3 == op_size ) // ASd memory
                 tracer.Trace( "as%c.w %s\n", cdir, effective_string( ea_mode, ea_reg, op_size ) );
             else if ( 1 == op_reg && 3 == op_size ) // LSd memory
                 tracer.Trace( "ls%c.w %s\n", cdir, effective_string( ea_mode, ea_reg, op_size ) );
@@ -1088,7 +1297,8 @@ static const char * get_vector( uint16_t vector )
         case  4: return "illegal instruction";
         case  5: return "division by zero";
         case  6: return "chk instruction out of bounds";
-        case  7: return "trapv";
+        case  7: return "trapv / trapcc";
+        case 14: return "format error";
         case  8: return "privilege violation";
         case  9: return "trace";
         case 10: return "unimplemented instruction line A"; // macos system calls
@@ -1282,6 +1492,139 @@ void m68000::save_rotate( uint16_t ea_reg, uint16_t op_size, uint32_t result ) /
         set_nz32( result );
     }
 } //save_rotate
+
+// CAS and CAS2 run as a single guest instruction. Read both operands before
+// updating either, since the address and data registers may overlap.
+void m68000::compare_and_swap()
+{
+    unsigned size = ( ( op >> 9 ) & 3 ) - 1;
+    bool pair = 0x0cfc == op || 0x0efc == op;
+    unsigned count = pair ? 2 : 1;
+    uint16_t ext[ 2 ];
+    uint32_t address[ 2 ], data[ 2 ];
+
+    for ( unsigned i = 0; i < count; ++i )
+    {
+        pc += 2;
+        ext[ i ] = getui16( pc );
+        if ( pair )
+        {
+            unsigned n = ext[ i ] >> 12;
+            address[ i ] = n < 8 ? dregs[ n ].l : aregs[ n - 8 ];
+        }
+        else
+        {
+            unsigned mode = ( op >> 3 ) & 7, reg = op & 7;
+            if ( mode < 2 || ( 7 == mode && reg > 1 ) )
+                unhandled();
+            address[ i ] = effective_address( mode, reg, size );
+        }
+    }
+
+    for ( unsigned i = 0; i < count; ++i )
+    {
+        if ( 0 == size )
+            data[ i ] = getui8( address[ i ] );
+        else if ( 1 == size )
+            data[ i ] = getui16( address[ i ] );
+        else
+            data[ i ] = getui32( address[ i ] );
+    }
+
+    for ( unsigned i = 0; i < count; ++i )
+    {
+        const auto & compare = dregs[ ext[ i ] & 7 ];
+        if ( 0 == size )
+            do_sub( (uint8_t) data[ i ], compare.b, false, false );
+        else if ( 1 == size )
+            do_sub( (uint16_t) data[ i ], compare.w, false, false );
+        else
+            do_sub( data[ i ], compare.l, false, false );
+
+        if ( !flag_z() )
+        {
+            // The first operand wins if both compare registers are identical.
+            for ( int j = (int) count - 1; j >= 0; --j )
+            {
+                auto & dest = dregs[ ext[ j ] & 7 ];
+                if ( 0 == size )
+                    dest.b = (uint8_t) data[ j ];
+                else if ( 1 == size )
+                    dest.w = (uint16_t) data[ j ];
+                else
+                    dest.l = data[ j ];
+            }
+            return;
+        }
+    }
+
+    for ( unsigned i = 0; i < count; ++i )
+    {
+        uint32_t value = dregs[ ( ext[ i ] >> 6 ) & 7 ].l;
+        if ( 0 == size )
+            setui8( address[ i ], (uint8_t) value );
+        else if ( 1 == size )
+            setui16( address[ i ], (uint16_t) value );
+        else
+            setui32( address[ i ], value );
+    }
+} //compare_and_swap
+
+// A type-zero module shares the caller's stack. An access-level change
+// requires external hardware, which this application emulator lacks.
+void m68000::module_control()
+{
+    unsigned mode = ( op >> 3 ) & 7, reg = op & 7;
+    uint32_t sp = aregs[ 7 ], start = pc;
+
+    auto format_error = [ & ]()
+    {
+        if ( !handle_trap( 14, start ) )
+            emulator_hard_termination( *this, "unsupported module format", start );
+    };
+
+    if ( mode < 2 ) // RTM
+    {
+        unsigned flags = getui16( sp );
+        if ( flags & 0x7f00 )
+            return format_error();
+        unsigned ccr = getui16( sp + 2 ) & 31, count = getui16( sp + 4 ) & 255;
+        uint32_t caller = ( flags & 0x8000 ) ? getui32( sp + 20 ) : sp + 24;
+        ( mode ? aregs[ reg ] : dregs[ reg ].l ) = getui32( sp + 16 );
+        aregs[ 7 ] = caller + count;
+        sr = ( sr & ~31 ) | ccr;
+        pc = getui32( sp + 12 );
+        return;
+    }
+
+    if ( 3 == mode || 4 == mode || ( 7 == mode && reg > 3 ) )
+        unhandled();
+
+    pc += 2;
+    unsigned count = getui16( pc ) & 255;
+    uint32_t desc = effective_address( mode, reg, 2 );
+    uint32_t control = getui32( desc );
+    if ( control & 0x7f00ffff )
+        return format_error();
+
+    uint32_t entry = getui32( desc + 4 ), data = getui32( desc + 8 );
+    unsigned n = getui16( entry ) >> 12;
+    uint32_t & rn = n < 8 ? dregs[ n ].l : aregs[ n - 8 ];
+    uint32_t frame = sp - 24;
+
+    setui16( frame, ( control >> 16 ) & 0x8000 );
+    setui16( frame + 2, sr & 31 );
+    setui32( frame + 4, count << 16 );
+    setui32( frame + 8, desc );
+    setui32( frame + 12, pc + 2 );
+    setui32( frame + 16, rn );
+    if ( control & 0x80000000 )
+        setui32( frame + 20, sp );
+
+    rn = data;
+    aregs[ 7 ] = frame;
+    pc = entry + 2;
+} //module_control
 
 #ifdef _WIN32
 __declspec(noinline)
@@ -1608,8 +1951,8 @@ template <unsigned H> always_inlined bool m68000::fast_sized( uint16_t size, uin
     return fast_sized<H, uint32_t>( raw, f );
 } //fast_sized
 
-// unhandled() reports op and may take a trap that pushes sr if an index extension word isn't
-// a 68000 one, so note the opcode and condition codes whenever an operand might have one
+// Reserved indexed extensions can trap. Materialize the opcode and flags
+// before decoding them so the exception handler sees the correct state.
 always_inlined void m68000::fast_note_op( uint16_t raw, uint16_t mode, uint16_t reg, fast_flags & f )
 {
     if ( 6 == mode || ( 7 == mode && 3 == reg ) )
@@ -1764,6 +2107,8 @@ template <unsigned H> always_inlined bool m68000::fast_group( uint16_t raw, fast
             break;
         case 6: // bra, bsr, bcc
         {
+            if ( 0xff == ( raw & 0xff ) )
+                return false; // long branch in the general decoder
             int16_t displacement = (int8_t)raw;
             const bool word = displacement == 0;
             if ( word ) displacement = (int16_t)getui16( pc + 2 );
@@ -2023,10 +2368,46 @@ uint64_t m68000::run()
                     sr ^= getui16( pc ) & srMask;
                     perhaps_restore_usermode_state();
                 }
+                else if ( 0x06c0 == ( op & 0xffc0 ) )
+                {
+                    module_control();
+                    goto completed;
+                }
+                else if ( 0x08c0 == ( op & 0xf9c0 ) && ( op & 0x600 ) )
+                    compare_and_swap();
+                else if ( 0x00c0 == ( op & 0xf9c0 ) && 3 != op_reg ) // CMP2 / CHK2
+                {
+                    if ( ea_mode < 2 || 3 == ea_mode || 4 == ea_mode || ( 7 == ea_mode && ea_reg > 3 ) )
+                        unhandled();
+                    pc += 2;
+                    uint16_t ext = getui16( pc ), n = ( ext >> 12 ) & 7;
+                    uint32_t address = effective_address( ea_mode, ea_reg, op_reg );
+                    auto bound = [ & ]( uint32_t a ) -> int32_t
+                    {
+                        if ( 0 == op_reg )
+                            return (int8_t) getui8( a );
+                        if ( 1 == op_reg )
+                            return (int16_t) getui16( a );
+                        return (int32_t) getui32( a );
+                    };
+
+                    int32_t lo = bound( address ), hi = bound( address + ( 1u << op_reg ) );
+                    int32_t value = (int32_t) dregs[ n ].l;
+                    if ( ext & 0x8000 )
+                        value = (int32_t) aregs[ n ];
+                    else if ( 0 == op_reg )
+                        value = (int8_t) value;
+                    else if ( 1 == op_reg )
+                        value = (int16_t) value;
+                    bool outside = lo <= hi ? value < lo || value > hi : value < lo && value > hi;
+                    setflag_z( value == lo || value == hi );
+                    setflag_c( outside );
+                    if ( outside && ( ext & 0x800 ) && handle_trap( 6, pc + 2 ) )
+                        goto completed;
+                }
                 else if ( 0 == opbit( 8 ) && 8 != bits11_8 && ( 3 == op_size || 1 == ea_mode ) )
                 {
-                    // ori, andi, subi, addi, eori, cmpi: size 3 is cmp2, chk2, callm, rtm, or cas on the 68020+,
-                    // and An isn't a valid destination
+                    // Remaining immediate operations reject size 3 and An destinations.
                     unhandled();
                 }
                 else if ( 0 == bits11_8 ) // ori
@@ -2515,7 +2896,57 @@ uint64_t m68000::run()
             }
             case 4:
             {
-                if ( 0x4e75 == op ) // rts
+                if ( 0x49c0 == ( op & 0xfff8 ) ) // EXTB.L
+                {
+                    dregs[ ea_reg ].l = (int8_t) dregs[ ea_reg ].b;
+                    set_nzcv32( dregs[ ea_reg ].l );
+                }
+                else if ( 0x4c00 == ( op & 0xffc0 ) ) // MULU.L / MULS.L
+                {
+                    if ( 1 == ea_mode || ( 7 == ea_mode && ea_reg > 4 ) )
+                        unhandled();
+                    pc += 2;
+                    unsigned ext = getui16( pc ), lo = ( ext >> 12 ) & 7, hi = ext & 7;
+                    uint32_t x = dregs[ lo ].l;
+                    uint32_t y = effective_value32( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, 2 ) );
+                    bool sign = 0 != ( ext & 0x800 );
+                    uint64_t product = sign ? (uint64_t) ( (int64_t) (int32_t) x * (int32_t) y ) : (uint64_t) x * y;
+                    set_nzcv32( (uint32_t) product );
+                    if ( ext & 0x400 )
+                    {
+                        dregs[ hi ].l = (uint32_t) ( product >> 32 );
+                        setflag_n( 0 != ( product >> 63 ) );
+                        setflag_z( 0 == product );
+                    }
+                    else
+                        setflag_v( sign ? product != (uint64_t) (int64_t) (int32_t) product : product > UINT32_MAX );
+                    dregs[ lo ].l = (uint32_t) product;
+                }
+                else if ( 0x42c0 == ( op & 0xffc0 ) ) // MOVE from CCR
+                {
+                    if ( 1 == ea_mode || ( 7 == ea_mode && ea_reg > 1 ) )
+                        unhandled();
+                    if ( 0 == ea_mode )
+                        dregs[ ea_reg ].w = sr & 31;
+                    else
+                        setui16( effective_address( ea_mode, ea_reg, 1 ), sr & 31 );
+                }
+                else if ( 0x4808 == ( op & 0xfff8 ) ) // LINK.L
+                {
+                    uint32_t displacement = getui32( pc + 2 );
+                    push( aregs[ ea_reg ] - ( 7 == ea_reg ? 4 : 0 ) );
+                    aregs[ ea_reg ] = aregs[ 7 ];
+                    aregs[ 7 ] += displacement;
+                    pc += 4;
+                }
+                else if ( 0x4e74 == op ) // RTD
+                {
+                    int16_t displacement = (int16_t) getui16( pc + 2 );
+                    pc = pop();
+                    aregs[ 7 ] += displacement;
+                    goto completed;
+                }
+                else if ( 0x4e75 == op ) // rts
                 {
                     pc = pop();
                     goto completed;
@@ -2570,7 +3001,7 @@ uint64_t m68000::run()
                     emulator_invoke_svc( *this );
                 }
                 else if ( 0x4e71 == op ) {} // nop
-                else if ( 0x4afc == op ) // illegal
+                else if ( 0x4afc == op || 0x4848 == ( op & 0xfff8 ) ) // ILLEGAL or unacknowledged BKPT
                 {
                     if ( handle_trap( 4, pc ) ) // likely DDT's breakpoint. Want to return to this location after the interrupt restores the original instruction.
                         continue;
@@ -3021,7 +3452,7 @@ uint64_t m68000::run()
                         uint32_t divisor = effective_value32( ea_mode, ea_reg, effective_address( ea_mode, ea_reg, op_size ) );
                         if ( 0 == divisor )
                         {
-                            if ( handle_trap( 5, pc ) )
+                            if ( handle_trap( 5, pc + 2 ) )
                                 goto completed;
 
                             dregs[ dr ].l = 0; // just be nice to bad apps
@@ -3113,7 +3544,13 @@ uint64_t m68000::run()
             }
             case 5: // addq / subq / Scc / DBcc
             {
-                if ( 1 == ea_mode && 3 == op_size ) // DBcc
+                if ( 3 == op_size && 7 == ea_mode && ea_reg >= 2 && ea_reg <= 4 ) // TRAPcc
+                {
+                    pc += 2 == ea_reg ? 2 : 3 == ea_reg ? 4 : 0;
+                    if ( check_condition( opbits( 8, 4 ) ) && handle_trap( 7, pc + 2 ) )
+                        goto completed;
+                }
+                else if ( 1 == ea_mode && 3 == op_size ) // DBcc
                 {
                     pc += 2;
                     uint16_t condition = opbits( 8, 4 );
@@ -3194,30 +3631,22 @@ uint64_t m68000::run()
             case 6: // bra / bsr / bcc
             {
                 uint16_t condition = opbits( 8, 4 );
-                bool two_byte_displacement = false;
-                int16_t displacement = (int8_t) ( op & 0xff );
-                if ( 0 == displacement )
+                int32_t displacement = (int8_t) op;
+                unsigned length = 2;
+                if ( !displacement )
                 {
-                    two_byte_displacement = true;
                     displacement = (int16_t) getui16( pc + 2 );
+                    length = 4;
                 }
-
-                if ( 1 == condition ) // bsr
+                else if ( -1 == displacement )
                 {
-                    pc += 2;
-                    push( pc + ( two_byte_displacement ? 2 : 0 ) );
-                    pc += displacement;
-                    goto completed;
+                    displacement = (int32_t) getui32( pc + 2 );
+                    length = 6;
                 }
-                else if ( check_condition( condition ) ) // bcc including bra
-                {
-                    pc += ( 2 + displacement );
-                    goto completed;
-                }
-
-                if ( two_byte_displacement )
-                    pc += 2;
-                break;
+                if ( 1 == condition )
+                    push( pc + length );
+                pc += ( 1 == condition || check_condition( condition ) ) ? 2u + displacement : length;
+                goto completed;
             }
             case 7: // moveq
             {
@@ -3245,8 +3674,30 @@ uint64_t m68000::run()
                     else // data register mode
                         dregs[ op_reg ].b = bcd_sub( dregs[ op_reg ].b, dregs[ ea_reg ].b );
                 }
-                else if ( ( 5 == op_mode || 6 == op_mode ) && ea_mode <= 1 ) // pack and unpk on the 68020+. or can't target a register this way
-                    unhandled();
+                else if ( ( 5 == op_mode || 6 == op_mode ) && ea_mode <= 1 ) // PACK / UNPK
+                {
+                    pc += 2;
+                    uint16_t adjustment = getui16( pc );
+                    if ( 5 == op_mode )
+                    {
+                        uint16_t w = ea_mode ? getui16( effective_address( 4, ea_reg, 1 ) ) : dregs[ ea_reg ].w;
+                        w += adjustment;
+                        uint8_t b = ( ( w >> 4 ) & 0xf0 ) | ( w & 15 );
+                        if ( ea_mode )
+                            setui8( effective_address( 4, op_reg, 0 ), b );
+                        else
+                            dregs[ op_reg ].b = b;
+                    }
+                    else
+                    {
+                        uint8_t b = ea_mode ? getui8( effective_address( 4, ea_reg, 0 ) ) : dregs[ ea_reg ].b;
+                        uint16_t w = ( ( ( b & 0xf0 ) << 4 ) | ( b & 15 ) ) + adjustment;
+                        if ( ea_mode )
+                            setui16( effective_address( 4, op_reg, 1 ), w );
+                        else
+                            dregs[ op_reg ].w = w;
+                    }
+                }
                 else if ( 3 == op_mode ) // divu
                 {
                     op_size = 1; // word operation
@@ -3735,9 +4186,14 @@ uint64_t m68000::run()
             }
             case 0xe: // ASd / LSd / ROXd / ROd
             {
+                if ( 3 == op_size && op_reg > 3 )
+                {
+                    bit_field();
+                    break;
+                }
                 if ( 3 == op_size ) // memory rotate
                 {
-                    if ( op_reg > 3 || ea_mode <= 1 ) // bit field instructions on the 68020+. memory shifts need a memory operand
+                    if ( ea_mode <= 1 )
                         unhandled();
 
                     op_size = 1; // memory rotations are always Word

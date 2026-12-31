@@ -3,6 +3,23 @@ m68 runs 68000 Linux elf, Motorola hex, and CP/M 68K binaries on Windows, macOS,
 
 m68 loads binaries into memory then emulates the Motorola 68000 and required system calls to execute them. 
 
+The application emulator also accepts selected later instructions, including
+EXTB.L, LINK.L, RTD, PACK, UNPK, CMP2, CHK2, MOVE from CCR, TRAPcc and all
+eight 68020 bit-field operations. MULS.L and MULU.L support 32-bit and
+64-bit products. CAS supports byte, word and longword operands. CAS2
+supports word and longword pairs. Each compare-and-swap runs in one
+guest instruction on the single emulated CPU.
+
+CALLM and RTM support type-zero modules with stack or indirect arguments.
+Descriptors requiring external access-level hardware raise a format error
+when a guest vector is available. Indexed operands support scale factors
+1, 2, 4 and 8, full extension words, and preindexed and postindexed
+memory indirection.
+BRA, BSR and conditional branches use the 68020 convention where an
+encoded displacement byte of `$ff` selects a 32-bit displacement.
+Exception frames still follow the 68000 layout. Run
+`python3 tests/test_fast_path.py` to check both CPU decoders.
+
 C and C++ programs in the c_tests folder can be built with a 68000 cross compiler on most platforms. On Linux, use `./buildgcc-linux.sh` for the tested GCC 16.2.0 toolchain (details below). I've run buildgcc-8.2.0.sh on Windows 11 running on AMD64 and Ubuntu running 
 on both Arm64 and AMD64 to build the GNU gcc 8.2.0 cross compiler. See [Building GCC for 68000](http://www.aaldert.com/outrun/gcc-auto.html#:~:text=I've%20made%20the%2068000%20cross%20compiler%20build,have%20MinGW/MSYS%20installed%2C%20and%20have%20an%20internet) for details. 
 
