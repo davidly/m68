@@ -96,6 +96,12 @@ const char * m68000::render_flags()
 template <bool format>
 uint32_t m68000::indexed_address( uint32_t base_value, const char * base_name, char * text, size_t capacity )
 {
+    // 16 bits: 15        14-12       11                10-9   8       7-0
+    //          1=a, 0=d  0-7 Xn reg  1=l, 0=w from Xn  scale  format  signed 8-bit displacement (brief format)
+    // 68000: unscaled index, brief format.
+    // 68020: scale 00=x1, 01=x2, 10=x4, 11=x8. Bit 8 selects brief (0) or full (1) format.
+    // In full format bits 7-0 control base and index suppression, displacements and memory indirection.
+
     pc += 2;
     uint16_t ext = getui16( pc );
     unsigned n = ( ext >> 12 ) & 7, scale = ( ext >> 9 ) & 3;
